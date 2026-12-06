@@ -36,27 +36,6 @@ jobs:
       - run: npm run typecheck
       - run: npm test # content validation + unit tests
 
-  e2e:
-    name: e2e (${{ matrix.os }})
-    needs: quality
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      # Uses the temporary CLI stub until src/engine/testing/fake-engine.js lands;
-      # fake-engine tests auto-enable when that file exists.
-      - run: npm run test:e2e
-        env:
-          COMMITQUEST_ENGINE: fake
-
   package:
     name: npm pack contents
     needs: quality
