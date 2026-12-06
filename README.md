@@ -167,19 +167,19 @@ git clone https://github.com/<your-username>/commitquest.git
 cd commitquest
 ```
 
-### Step 3: Make sure you have Node.js 18+
+### Step 3: Make sure you have Node.js 22+
 
 ```bash
 node --version
 ```
 
-If that says `v18` or higher, skip ahead. Otherwise install it:
+If that says `v22` or higher, skip ahead. Otherwise install it:
 
 ```bash
 # Using nvm (recommended)
 curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
-nvm install 18
-nvm use 18
+nvm install 22
+nvm use 22
 ```
 
 Or download it from [nodejs.org](https://nodejs.org).
@@ -191,8 +191,17 @@ npm install
 npm test
 ```
 
-All four data files should pass. If one fails, read the error, check
+All data files should pass. If one fails, read the error, check
 the schema, fix the file.
+
+Working on code? These are the checks CI runs:
+
+```bash
+npm run lint        # ESLint, including engine/CLI boundary rules
+npm run typecheck   # tsc --noEmit over JSDoc types (checkJs)
+npm test            # content validation + unit tests
+npm run test:e2e    # CLI end-to-end tests (no network)
+```
 
 ### Step 5: Connect to upstream
 
@@ -219,6 +228,53 @@ git checkout -b add-segfault-serpent
 ```
 
 Make your change, run `npm test`, push, and open a PR.
+
+## CLI reference (in development)
+
+> The game engine is still being built, so commands do not play the game yet.
+> The command surface, flags, JSON output and exit codes below are stable
+> contracts (`docs/PRD.md` §10, `docs/architecture/MODULE_CONTRACTS.md` §4–5).
+
+```
+commitquest [dashboard]            commitquest quests [list] | claim <id>
+commitquest init [--demo]          commitquest inventory [list] | inspect | equip | unequip
+commitquest sync                   commitquest achievements [id]
+commitquest profile                commitquest battles [id]
+commitquest stats [--explain]      commitquest auth login|status|logout
+commitquest status [--period]      commitquest config get|set <key> [value]
+commitquest doctor                 commitquest export
+```
+
+Global flags: `--json`, `--plain`, `--no-color`, `--no-animation`, `--yes`,
+`--verbose`, `--version`, `--help`. Output is plain (never interactive) when
+piped, under `CI`, or with `TERM=dumb`; `NO_COLOR` is respected.
+
+**Tokens are never accepted as arguments.** Use `GITHUB_TOKEN`, or pipe one in:
+`gh auth token | commitquest auth login --with-token`.
+
+**`--json` envelope** (one document on stdout, also for errors):
+
+```json
+{ "ok": true, "data": {}, "meta": { "appVersion": "0.1.0", "schemaVersion": 1, "generatedAt": "..." }, "error": null }
+{ "ok": false, "data": null, "meta": { "appVersion": "0.1.0" }, "error": { "code": "CQ_RATE_LIMIT", "message": "...", "hint": "...", "exitCode": 4 } }
+```
+
+**Exit codes**
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | State, content, conflict or lock (`CQ_STATE_CONFLICT`, `CQ_LOCKED`, `CQ_NOT_FOUND`, `CQ_CONTENT_INVALID`, `CQ_UNKNOWN`) |
+| 2 | Usage error (`CQ_USAGE`) |
+| 3 | Auth missing, invalid or missing scope |
+| 4 | GitHub, network or rate limit |
+| 5 | Not initialized / already initialized |
+| 6 | Local data corruption or migration failure |
+| 130 | Cancelled (Ctrl+C) |
+
+Developer environment variables: `COMMITQUEST_ENGINE=fake` (run against the
+fake engine), `COMMITQUEST_FAKE_SCENARIO=new|mid-game|end-game|corrupt`,
+`COMMITQUEST_DATA_DIR`, `COMMITQUEST_CONFIG_DIR`.
 
 ## Picking your first quest
 
