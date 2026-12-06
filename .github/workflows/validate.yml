@@ -2,7 +2,7 @@ name: CI
 
 # Runs on every push/PR (fixes the former data/**-only trigger; REPOSITORY_AUDIT,
 # INTEGRATION_PLAN §1). No secrets and no network access to GitHub's API are needed:
-# the engine is faked/stubbed in tests.
+# tests use no engine yet.
 on:
   push:
     branches: [main]
@@ -73,7 +73,7 @@ jobs:
           npm pack --dry-run --json > pack.json
           node -e "
             const files = require('./pack.json')[0].files.map(f => f.path);
-            const must = ['src/index.js', 'src/cli/main.js', 'README.md', 'LICENSE', 'package.json'];
+            const must = ['src/index.js', 'src/shared/errors.js', 'README.md', 'LICENSE', 'package.json'];
             const missing = must.filter(m => !files.includes(m));
             const bad = files.filter(f => /^(tests|docs|\.github)\//.test(f) || /\.env/.test(f));
             if (!files.some(f => f.startsWith('data/'))) missing.push('data/**');

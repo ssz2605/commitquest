@@ -2,3 +2,6 @@ node_modules
 coverage
 package-lock.json
 docs
+# Upstream files, kept as upstream formatted them
+src/index.js
+src/github.js
