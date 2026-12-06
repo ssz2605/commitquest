@@ -1,4 +1,4 @@
-import { readdirSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Ajv from 'ajv'
@@ -107,6 +107,32 @@ function indexByReference(records) {
   return references
 }
 
+function readContentFile(candidatePath, actualDirectory) {
+  const resolvedPath = realpathSync(candidatePath)
+  const pathStat = lstatSync(candidatePath)
+  if (!isWithin(actualDirectory, resolvedPath) || pathStat.isSymbolicLink() || !pathStat.isFile()) {
+    throw new Error('content file must be a regular file inside its category directory')
+  }
+  if (typeof constants.O_NOFOLLOW !== 'number') {
+    throw new Error('filesystem does not support no-follow file access')
+  }
+
+  const descriptor = openSync(resolvedPath, constants.O_RDONLY | constants.O_NOFOLLOW)
+  try {
+    const descriptorStat = fstatSync(descriptor)
+    if (
+      !descriptorStat.isFile() ||
+      descriptorStat.dev !== pathStat.dev ||
+      descriptorStat.ino !== pathStat.ino
+    ) {
+      throw new Error('content file changed during validation')
+    }
+    return readFileSync(descriptor, 'utf8')
+  } finally {
+    closeSync(descriptor)
+  }
+}
+
 function loadType({ type, root, validator, errors }) {
   const directory = resolve(root, type)
   let actualDirectory
@@ -142,14 +168,9 @@ function loadType({ type, root, validator, errors }) {
       continue
     }
 
-    let resolvedPath
+    let source
     try {
-      resolvedPath = realpathSync(candidatePath)
-      const fileStat = lstatSync(candidatePath)
-      if (!isWithin(actualDirectory, resolvedPath) || fileStat.isSymbolicLink() || !fileStat.isFile()) {
-        errors.push(describeError(entry.name, type, undefined, '/', 'content file must be a regular file inside its category directory'))
-        continue
-      }
+      source = readContentFile(candidatePath, actualDirectory)
     } catch (error) {
       errors.push(describeError(entry.name, type, undefined, '/', `cannot safely access content file: ${error.message}`))
       continue
@@ -157,7 +178,7 @@ function loadType({ type, root, validator, errors }) {
 
     let data
     try {
-      data = JSON.parse(readFileSync(resolvedPath, 'utf8'))
+      data = JSON.parse(source)
     } catch (error) {
       errors.push(describeError(entry.name, type, undefined, '/', `invalid JSON: ${error.message}`))
       continue
