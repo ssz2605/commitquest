@@ -1,0 +1,8 @@
+{
+  "id": "twenty-reviews",
+  "name": "Helpful Colleague",
+  "description": "Twenty reviews shared your attention with projects beyond your own.",
+  "trigger": { "event": "pr_reviewed", "count": 20 },
+  "xp_reward": 175,
+  "item_reward": "immutable-tag"
+}

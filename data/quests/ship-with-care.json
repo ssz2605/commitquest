@@ -1,0 +1,8 @@
+{
+  "id": "ship-with-care",
+  "name": "Ship With Care",
+  "description": "Release a change after reviewing the checks and documenting its behavior.",
+  "xp_reward": 65,
+  "prerequisites": ["merge-the-path"],
+  "period": "monthly"
+}

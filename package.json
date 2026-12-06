@@ -9,10 +9,13 @@
   },
   "scripts": {
     "start": "node src/index.js",
-    "test": "node scripts/validate.js"
+    "test": "node --test && node scripts/validate.js"
   },
   "keywords": ["github", "rpg", "gamification", "cli"],
   "license": "MIT",
+  "dependencies": {
+    "ajv": "^8.17.1"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/upstream-oss/commitquest.git"

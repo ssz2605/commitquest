@@ -1,0 +1,11 @@
+{
+  "id": "segfault-specter",
+  "name": "Segfault Specter",
+  "description": "A translucent debugger that appears when a program reaches for memory it was never given.",
+  "difficulty": "easy",
+  "hp": 35,
+  "attack": 6,
+  "xp_reward": 30,
+  "drop": "stack-trace-compass",
+  "drop_chance": 0.25
+}
