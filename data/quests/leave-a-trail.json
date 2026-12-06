@@ -1,0 +1,7 @@
+{
+  "id": "leave-a-trail",
+  "name": "Leave a Trail",
+  "description": "Build on your first commit with a second clear step.",
+  "xp_reward": 25,
+  "prerequisites": ["branch-warmup"]
+}

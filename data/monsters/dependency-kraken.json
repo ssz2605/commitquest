@@ -1,0 +1,11 @@
+{
+  "id": "dependency-kraken",
+  "name": "Dependency Kraken",
+  "description": "Each tentacle pins down another package version until the whole release is tangled.",
+  "difficulty": "medium",
+  "hp": 85,
+  "attack": 14,
+  "xp_reward": 60,
+  "drop": "lockfile-buckler",
+  "drop_chance": 0.2
+}

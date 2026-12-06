@@ -1,0 +1,8 @@
+{
+  "id": "level-five",
+  "name": "Level Five",
+  "description": "You reached level five by turning everyday work into experience.",
+  "trigger": { "event": "level_reached", "count": 5 },
+  "xp_reward": 100,
+  "item_reward": "branching-compass"
+}

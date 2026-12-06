@@ -1,0 +1,11 @@
+{
+  "id": "timeout-troll",
+  "name": "Timeout Troll",
+  "description": "It blocks the bridge with a request that has been waiting since the last deployment.",
+  "difficulty": "easy",
+  "hp": 40,
+  "attack": 7,
+  "xp_reward": 32,
+  "drop": "cache-crystal",
+  "drop_chance": 0.2
+}
