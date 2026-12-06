@@ -6,6 +6,7 @@
 | **Owners** | Person A (engine/data), Person B (CLI/UX) |
 | **Supersedes** | `README` gameplay claims and `docs/GAME_DESIGN.md` where they conflict |
 | **Related** | `docs/architecture/*`, `docs/research/*` |
+| **Revision** | 2026-12-06 (proposed): the CLI surface (§7, §8.1, §8.10–8.11, §10, §12, §13, §18–20) is updated to the implemented Person B terminal UX. Pending ADR-000 sign-off by both developers on decisions D1–D5 (`docs/contract-requests.md`, added with the terminal UX PR). Game rules (§9) are unchanged. |
 | **Rule** | This PRD is normative. Conflicts resolve in this order: PRD → MODULE_CONTRACTS → DATA_MODELS → research docs. |
 
 ---
@@ -99,7 +100,7 @@ Since there is no telemetry, metrics are qualitative + opt-in:
 | Performance | targets in `SYSTEM_ARCHITECTURE §8` | benchmarks |
 | Content validation | 100% of `data/**` valid in CI | CI |
 | Test coverage (domain) | ≥ 85%; overall ≥ 70% | coverage |
-| Accessibility | all screens readable with `NO_COLOR`/`--plain` | matrix tests |
+| Accessibility | all screens readable with `NO_COLOR`, `--ascii` and plain (piped) output | matrix tests |
 | Contributor PRs | first external content PR merged | repo |
 
 ---
@@ -108,18 +109,20 @@ Since there is no telemetry, metrics are qualitative + opt-in:
 
 ### 7.1 First run (happy path)
 
-1. `npx commitquest` → welcome screen with three options: **Begin**, **Demo**, **Manual**.
-2. Begin → auth (env token auto-detected, else `gh`, else prompt for PAT with scope guidance).
-3. Confirms username; picks timezone (defaults to system); chooses private scope (default off).
-4. Progress: fetching profile → 90-day history → normalizing → awarding → class detected.
-5. Reveal: "You are a **Frontend Knight**, Level 3" + dashboard + first quests.
-6. Hint: "Merge a PR to summon your first boss."
+1. `npx commitquest` (or `commitquest init`) → animated logo; `s` skips the intro.
+2. Rules card: how commits, PRs, reviews and issues become XP, stats, quests and bosses.
+3. Sign in to GitHub. The terminal UX shows a device code and URL; the auth source is open (§19, request R1): an OAuth device flow, or env `GITHUB_TOKEN` → keychain → `gh auth token` with guidance.
+4. First sync with live progress: authenticate → commits → pull requests → reviews → issues → calculate.
+5. Reveal: the character sheet ("**Frontend Knight**, Level 3") + dashboard.
+6. Hint: "Merge a PR to summon your first boss." Onboarding is resumable: quitting mid-way resumes at the same step.
+
+Timezone and private-scope choices move to `config`/engine defaults (system timezone, private off); see §19.
 
 ### 7.2 Daily check
 
 1. `commitquest` (default) → dashboard, auto-syncs if stale and TTY.
 2. Sees streak, XP progress, claimable quests, last battle.
-3. `commitquest quests claim daily-review-one` → toast + XP.
+3. `commitquest quests` → active and completed quests. (Claiming from the CLI is deferred; see §19.)
 4. Quits; no background process.
 
 ### 7.3 After a merge
@@ -130,8 +133,8 @@ Since there is no telemetry, metrics are qualitative + opt-in:
 
 ### 7.4 Scripting/CI
 
-1. `commitquest status --json` → stable envelope, no ANSI, exit code.
-2. `GITHUB_TOKEN=... commitquest sync --json --no-backfill` in CI.
+1. `commitquest profile --json` → stable envelope, no ANSI, exit code.
+2. `GITHUB_TOKEN=... commitquest sync --json` in CI.
 3. Non-zero exit codes distinguish auth/rate-limit/data errors.
 
 ### 7.5 Contributor adds a monster
@@ -144,7 +147,7 @@ Since there is no telemetry, metrics are qualitative + opt-in:
 
 1. Sync interrupted (Ctrl+C / crash).
 2. Next run replays journal tail; no duplicate XP.
-3. `commitquest doctor` explains state, coverage, auth, rate limit; `--repair` fixes a corrupt tail/snapshot.
+3. `commitquest doctor` explains state, coverage, auth, rate limit; `--repair` fixes a corrupt tail/snapshot. (**Deferred**, D4: the engine's `doctor()` exists; the CLI command is not in the v1 terminal UX.)
 
 ---
 
@@ -158,10 +161,10 @@ Legend: **P0** = MVP, **P1** = v1.0 launch, **P2** = post-launch. Every requirem
 |---|---|---|---|
 | FR-AUTH-1 | P0 | Resolve auth in order env `GITHUB_TOKEN` → OS keychain → `gh auth token` → prompt. | With each source available, `init` succeeds; with none, exit 3 with a fix hint. |
 | FR-AUTH-2 | P0 | Validate the token and show the authenticated login. | Invalid token → `CQ_AUTH_INVALID`, exit 3, no data written. |
-| FR-AUTH-3 | P1 | `auth login|status|logout` manage a token without printing it. | Token never appears in stdout/log; logout removes it. |
+| FR-AUTH-3 | P1 | `login` / `logout` manage the session without printing a token (`auth status` deferred, D4). | Token never appears in stdout/log; logout removes it. |
 | FR-AUTH-4 | P1 | Private activity is opt-in and clearly labeled. | Default excludes private; `--include-private` requires scope and marks coverage. |
-| FR-AUTH-5 | P0 | Offline demo mode. | `init --demo` creates a deterministic character with no network; dashboard works. |
-| FR-AUTH-6 | P1 | Scope guidance in errors and `doctor`. | Missing scope names the exact scope and links docs. |
+| FR-AUTH-5 | P0 | Offline demo mode. | `commitquest demo` plays a deterministic showcase with no network. An offline demo *character* (`init --demo`) is deferred (D4). |
+| FR-AUTH-6 | P1 | Scope guidance in errors (and in `doctor` when it lands). | Missing scope names the exact scope and links docs. |
 
 ### 8.2 Initialization
 
@@ -193,7 +196,7 @@ Legend: **P0** = MVP, **P1** = v1.0 launch, **P2** = post-launch. Every requirem
 | FR-XP-1 | P0 | Award XP per §9 table with caps and multipliers. | Fixture awards match expected integers. |
 | FR-XP-2 | P0 | Log every award in the journal; state is a fold. | Rebuild from journal equals snapshot. |
 | FR-XP-3 | P0 | Level curve per §9.1; level-ups reported. | Boundary fixtures (99/100/283) correct; multi-level jump handled. |
-| FR-XP-4 | P0 | Stats per §9.3, bounded and explainable. | `stats --explain` lists formula + inputs; values match fixtures. |
+| FR-XP-4 | P0 | Stats per §9.3, bounded and explainable. | The engine explains formula + inputs; values match fixtures. (CLI `stats --explain` deferred, D4.) |
 | FR-XP-5 | P1 | No retroactive rewrites when rules/content change. | Old awards unchanged; new rules apply to new events only. |
 | FR-XP-6 | P1 | Anti-inflation: bot/merge-commit filters, commit caps. | Bots and merge commits excluded; caps enforced. |
 
@@ -223,7 +226,7 @@ Legend: **P0** = MVP, **P1** = v1.0 launch, **P2** = post-launch. Every requirem
 | ID | Priority | Requirement | Acceptance criteria |
 |---|---|---|---|
 | FR-ITEM-1 | P0 | Loot drops seeded by content `drop_chance`. | Same seed → same drop. |
-| FR-ITEM-2 | P0 | Equip/unequip by slot; bonuses affect stats. | Equipping changes effective stats; invalid slot rejected. |
+| FR-ITEM-2 | P0 | Equip/unequip by slot (from the `inventory` screen); bonuses affect stats. | Equipping changes effective stats; invalid slot rejected. |
 | FR-ITEM-3 | P1 | Unique items never duplicate. | Second drop of owned unique is skipped. |
 | FR-ITEM-4 | P1 | Inventory view with rarity/slot/bonus. | Renders 0/1/many; JSON schema-valid. |
 | FR-ITEM-5 | P2 | Consumables/effects. | Deferred. |
@@ -250,19 +253,21 @@ Legend: **P0** = MVP, **P1** = v1.0 launch, **P2** = post-launch. Every requirem
 | ID | Priority | Requirement | Acceptance criteria |
 |---|---|---|---|
 | FR-UI-1 | P0 | Dashboard with character, XP, stats, streak, last battle, quests. | Mockup parity at 80 cols; narrow mode at 40. |
-| FR-UI-2 | P0 | Profile, stats, status views. | All render plain + JSON. |
+| FR-UI-2 | P0 | Profile view (`profile`/`sheet`); `stats` and `status` views deferred (D4). | Renders plain + JSON. |
 | FR-UI-3 | P1 | Inventory, quests, achievements, battles interactive screens. | Keyboard nav; esc/q exit; state preserved. |
 | FR-UI-4 | P1 | Graceful degradation: `NO_COLOR`, no Unicode, `TERM=dumb`, non-TTY. | Snapshot matrix passes; no ANSI in pipes. |
 | FR-UI-5 | P1 | Actionable empty/loading/error states. | Every state has copy + next command. |
 | FR-UI-6 | P2 | Themes. | Later. |
+| FR-UI-7 | P1 | Live activity feed (`watch`): contributions turn into rewards as they arrive. | Replays recent activity; `--live` when the engine supports it; `s` skips. |
+| FR-UI-8 | P1 | Boss battle screen (`battle [id]`) with rounds, victory, level-up and item unlock. | Any key jumps to the result; `--no-animation` prints the final transcript. |
 
 ### 8.11 Scripting & diagnostics
 
 | ID | Priority | Requirement | Acceptance criteria |
 |---|---|---|---|
 | FR-JSON-1 | P0 | Every read command supports `--json` with a stable envelope. | Schema-valid; no prompts/ANSI. |
-| FR-JSON-2 | P1 | Mutations support `--dry-run`. | No writes; returns would-be result. |
-| FR-DOC-1 | P0 | `doctor` checks auth, scopes, rate limit, storage, coverage, integrity. | Redacted report; `--repair` fixes recoverable issues. |
+| FR-JSON-2 | P1 | Mutations support `--dry-run`. | No writes; returns would-be result. (**Open**, §19: not in the v1 terminal UX.) |
+| FR-DOC-1 | P0 | `doctor` checks auth, scopes, rate limit, storage, coverage, integrity. (CLI command **deferred**, D4.) | Redacted report; `--repair` fixes recoverable issues. |
 | FR-ERR-1 | P0 | Stable exit codes per §13. | Table-driven tests. |
 | FR-CFG-1 | P1 | `config get/set` with validation; no secrets. | Unknown key rejected; secrets disallowed. |
 | FR-EXP-1 | P2 | Export/import backup. | Round-trip state. |
@@ -421,30 +426,27 @@ Window = 30 days unless configured.
 ## 10. CLI surface
 
 ```
-commitquest [dashboard]           # default: dashboard (auto-sync if stale + TTY)
-commitquest init                  # onboarding (Begin/Demo/Manual)
-commitquest sync                  # fetch + award (idempotent)
-commitquest profile               # character sheet
-commitquest stats [--explain]     # stat breakdown
-commitquest status [--period]     # week/month/season summary
-commitquest quests [list]         # board
-commitquest quests claim <id>     # claim reward
-commitquest inventory [list]      # items
-commitquest inventory inspect <id>
-commitquest inventory equip <id> [--slot]
-commitquest inventory unequip <slot>
-commitquest achievements [id]
-commitquest battles [id]
-commitquest auth login|status|logout
-commitquest config get|set <key> [value]
-commitquest doctor [--repair] [--redact]
-commitquest export [--out <file>]
+commitquest                       # dashboard (first run starts onboarding)
+commitquest init                  # onboarding: logo, rules, sign-in, first sync, reveal
+commitquest login | logout        # sign in / out of GitHub
+commitquest sync [--user <login>] # fetch + award (idempotent); --user pending R2
+commitquest profile | sheet       # character sheet
+commitquest watch [--live]        # live activity feed
+commitquest battle [id]           # fight the boss a merged PR summoned
+commitquest inventory             # browse; equip/unequip with keys
+commitquest quests [--status active|done]  # active / completed quests
+commitquest achievements          # unlocked, in progress, locked
+commitquest config [key] [value]  # settings: animation, color, ascii
+commitquest demo [--fast]         # offline showcase
+commitquest help [command]
 commitquest --version | --help
 ```
 
-**Global flags:** `--json`, `--plain`, `--no-color`, `--no-animation`, `--yes`, `--verbose`, `--timezone <IANA>`, `--include-private`, `--backfill-days <n>`.
+**Global flags:** `--json`, `--no-color`, `--ascii`, `--no-animation`, `--debug`.
 
-**Defaults:** no args → dashboard. Non-TTY → plain. `NO_COLOR`/`TERM=dumb` respected. `--json` never prompts.
+**Deferred (D4, pending sign-off):** `stats [--explain]`, `status [--period]`, `quests claim <id>`, `inventory inspect|equip|unequip` subcommands, `battles` list, `auth status`, `doctor`, `export`, and the flags `--plain`, `--yes`, `--verbose`, `--timezone`, `--include-private`, `--backfill-days`. The Engine API keeps the capabilities behind them (MODULE_CONTRACTS §3).
+
+**Defaults:** no args → dashboard (onboarding on first run). Non-TTY, `CI` or `TERM=dumb` → plain. `NO_COLOR`/`TERM=dumb` respected. `--json` never prompts.
 
 ---
 
@@ -466,7 +468,7 @@ commitquest --version | --help
 | Performance | Targets in `SYSTEM_ARCHITECTURE §8` |
 | Reliability | Idempotent sync; crash-safe journal; atomic snapshot; no partial awards |
 | Portability | Windows 10+, macOS 12+, Linux; Node ≥ 22; Windows Terminal + cmd (ASCII fallback) |
-| Accessibility | `NO_COLOR`, `--plain`, no color-only meaning, screen-reader-friendly plain mode, `--no-animation` |
+| Accessibility | `NO_COLOR`/`--no-color`, `--ascii`, plain output when piped or `TERM=dumb`, no color-only meaning, screen-reader-friendly plain mode, `--no-animation` |
 | Privacy | Local-only; no telemetry; redacted logs; tokens never printed |
 | Security | Keychain/env tokens; least privilege; HTTPS; no `eval`; slug-validated IDs |
 | Maintainability | Contracts + ADRs; domain pure; DI; ≥ 85% domain coverage; lint/typecheck |
@@ -477,16 +479,20 @@ commitquest --version | --help
 
 ## 13. Exit codes
 
+**Proposed (decision D1, pending sign-off):** the CLI's process exit codes follow the terminal UX spec.
+
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | State/content/conflict/lock |
-| 2 | Usage error |
-| 3 | Auth (missing/invalid/scope) |
-| 4 | GitHub/network/rate limit |
-| 5 | Not initialized / already initialized |
-| 6 | Local data corruption/migration |
+| 1 | Usage error, unknown command, or unexpected error |
+| 2 | Auth (missing/invalid/scope) |
+| 3 | GitHub rate limit |
+| 4 | GitHub/network |
+| 5 | Not found |
+| 6 | Invalid local state: not initialized, conflict, lock, corruption, migration |
 | 130 | Cancelled |
+
+Previous table (still used by `src/shared/errors.js` `EXIT_CODES` until D1 is settled): 1 state/content/conflict/lock, 2 usage, 3 auth, 4 GitHub/network/rate limit, 5 not initialized, 6 corruption/migration, 130 cancelled. `--json` errors carry the shared `CQ_*` code either way.
 
 ---
 
@@ -528,7 +534,7 @@ commitquest --version | --help
 |---|---|---|
 | **M0 Contracts** | shared types, fake engine, ADRs, CI skeleton | contract tests pass; CLI renders fake data |
 | **M1 Core loop** | init/demo, sync (events), XP/levels, dashboard, JSON | end-to-end demo character; idempotent sync |
-| **M2 Game systems** | streaks, stats, class, battles, loot, inventory, achievements | fixtures for each; plain + Ink views |
+| **M2 Game systems** | streaks, stats, class, battles, loot, inventory, achievements | fixtures for each; plain + interactive views |
 | **M3 Polish** | quests, doctor, error states, a11y, docs, content | quality gates; UX review |
 | **M4 Launch** | npm publish, README, demo GIF, release notes | launch checklist (§18) |
 
@@ -548,7 +554,7 @@ Leaderboards, accounts, cloud sync, web/mobile, GitHub comments/actions from the
 - [ ] Lint + typecheck + content validation in CI on all paths.
 - [ ] Domain coverage ≥ 85%.
 - [ ] Idempotency and crash-recovery fixtures pass.
-- [ ] Accessibility matrix: `NO_COLOR`, `--plain`, 40/80/120 cols, no Unicode, `TERM=dumb`.
+- [ ] Accessibility matrix: `NO_COLOR`, piped/plain output, 40/80/120 cols, `--ascii` (no Unicode), `TERM=dumb`.
 - [ ] `--json` schemas stable; exit codes documented.
 - [ ] README quickstart + scopes + troubleshooting; CONTRIBUTING content guide.
 - [ ] Content minimums met; tone review.
@@ -569,6 +575,10 @@ Leaderboards, accounts, cloud sync, web/mobile, GitHub comments/actions from the
 5. Whether aggregation-based legacy XP should be lower (currently modest).
 6. Icon/emoji policy (default glyphs, never emoji-only).
 7. Should `sync` on dashboard be opt-out by default? (default auto when TTY + stale).
+8. Sign-in: OAuth device flow, or token sources only (env → keychain → `gh`)? (request R1)
+9. Which deferred commands return after v1 (`stats`, `status`, `doctor`, `export`, `quests claim`), and is claiming manual in the UI? (D4)
+10. Is `--dry-run` (FR-JSON-2) still wanted for v1?
+11. Where do timezone and private-scope choices live without the onboarding steps (config only)?
 
 ---
 
@@ -583,4 +593,4 @@ Leaderboards, accounts, cloud sync, web/mobile, GitHub comments/actions from the
 - **Class:** 60% `.tsx` over 90 days → Frontend Knight; no files → Full Stack Ranger.
 - **Time:** `Asia/Kolkata` activity at 23:30 UTC on Dec 4 is local Dec 5; daily quest keys use Dec 5.
 - **JSON:** `profile --json | jq .ok` is `true`; no ANSI; exit 0.
-- **Error:** no token → exit 3, `CQ_AUTH_MISSING`, hint includes `init --demo` and `auth login`.
+- **Error:** no token → exit 2 (proposed §13), `CQ_AUTH_MISSING`, hint includes `commitquest login`.
