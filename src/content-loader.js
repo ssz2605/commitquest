@@ -108,8 +108,8 @@ function indexByReference(records) {
 }
 
 function readContentFile(candidatePath, actualDirectory) {
-  const resolvedPath = realpathSync(candidatePath)
   const pathStat = lstatSync(candidatePath)
+  const resolvedPath = realpathSync(candidatePath)
   if (!isWithin(actualDirectory, resolvedPath) || pathStat.isSymbolicLink() || !pathStat.isFile()) {
     throw new Error('content file must be a regular file inside its category directory')
   }
