@@ -99,12 +99,24 @@ function getId(data, filename, file, type, errors) {
 }
 
 function indexByReference(records) {
-  const references = new Set()
+  const references = new Map()
   for (const record of records) {
-    references.add(record.id)
-    references.add(record.name)
+    for (const reference of new Set([record.id, record.name])) {
+      if (!references.has(reference)) references.set(reference, new Set())
+      references.get(reference).add(record)
+    }
   }
   return references
+}
+
+function validateReference(references, value, targetType, source, errors) {
+  const matches = references.get(value)
+  if (!matches) {
+    errors.push(describeError(source.file, source.type, source.id, source.path, `references unknown ${targetType} ${JSON.stringify(value)}`))
+  } else if (matches.size > 1) {
+    const ids = [...matches].map(record => record.id).sort()
+    errors.push(describeError(source.file, source.type, source.id, source.path, `references ambiguous ${targetType} ${JSON.stringify(value)}; matches IDs ${JSON.stringify(ids)}`))
+  }
 }
 
 function readContentFile(candidatePath, actualDirectory) {
@@ -201,20 +213,33 @@ function validateReferences(content, errors) {
   const questRefs = indexByReference(content.quests)
 
   for (const monster of content.monsters) {
-    if (monster.drop !== undefined && !itemRefs.has(monster.drop)) {
-      errors.push(describeError(monster._contentFile, 'monsters', monster.id, '/drop', `references unknown item ${JSON.stringify(monster.drop)}`))
+    if (monster.drop !== undefined) {
+      validateReference(itemRefs, monster.drop, 'item', {
+        file: monster._contentFile,
+        type: 'monsters',
+        id: monster.id,
+        path: '/drop',
+      }, errors)
     }
   }
   for (const achievement of content.achievements) {
-    if (achievement.item_reward !== undefined && !itemRefs.has(achievement.item_reward)) {
-      errors.push(describeError(achievement._contentFile, 'achievements', achievement.id, '/item_reward', `references unknown item ${JSON.stringify(achievement.item_reward)}`))
+    if (achievement.item_reward !== undefined) {
+      validateReference(itemRefs, achievement.item_reward, 'item', {
+        file: achievement._contentFile,
+        type: 'achievements',
+        id: achievement.id,
+        path: '/item_reward',
+      }, errors)
     }
   }
   for (const quest of content.quests) {
     for (const [index, prerequisite] of (quest.prerequisites ?? []).entries()) {
-      if (!questRefs.has(prerequisite)) {
-        errors.push(describeError(quest._contentFile, 'quests', quest.id, `/prerequisites/${index}`, `references unknown quest ${JSON.stringify(prerequisite)}`))
-      }
+      validateReference(questRefs, prerequisite, 'quest', {
+        file: quest._contentFile,
+        type: 'quests',
+        id: quest.id,
+        path: `/prerequisites/${index}`,
+      }, errors)
     }
   }
   for (const characterClass of content.classes) {

@@ -119,6 +119,15 @@ test('rejects symbolic links instead of reading content outside the category dir
       issue.includes('linked-monster.json') && issue.includes('regular file inside its category directory')))
 })
 
+test('reports missing content directories', () => {
+  const root = fixture(validContent())
+  rmSync(join(root, 'quests'), { recursive: true })
+
+  assert.throws(() => loadContent({ dataDir: root, schemasDir, enforceMinimums: false }), error =>
+    error instanceof ContentValidationError &&
+    error.errors.some(issue => issue.includes('quests (quests) /: cannot access content directory')))
+})
+
 test('validates monster drops, achievement rewards, quest prerequisites, and class patterns', () => {
   const records = validContent({
     monsters: {
@@ -140,6 +149,31 @@ test('validates monster drops, achievement rewards, quest prerequisites, and cla
     for (const path of ['/drop', '/item_reward', '/prerequisites', '/pattern_ids', '/file_patterns']) {
       assert.ok(error.errors.some(issue => issue.includes(path)), `expected a ${path} error`)
     }
+    return true
+  })
+})
+
+test('rejects references that collide between another record ID and display name', () => {
+  const records = validContent({
+    items: {
+      'collision-item.json': { id: 'collision-item', name: 'fixture-item', description: 'Ambiguous item.', rarity: 'common', stat_bonus: {} },
+    },
+    achievements: {
+      'fixture-achievement.json': { ...validContent().achievements['fixture-achievement.json'], item_reward: 'Fixture Item' },
+    },
+    monsters: {
+      'fixture-monster.json': { ...validContent().monsters['fixture-monster.json'], drop: 'fixture-item' },
+    },
+    quests: {
+      'second-quest.json': { ...validContent().quests['second-quest.json'], prerequisites: ['fixture-quest'] },
+      'collision-quest.json': { id: 'collision-quest', name: 'fixture-quest', description: 'Ambiguous quest.' },
+    },
+  })
+
+  assert.throws(() => loadFixture(records), error => {
+    assert.ok(error instanceof ContentValidationError)
+    assert.ok(error.errors.some(issue => issue.includes('ambiguous item "fixture-item"')))
+    assert.ok(error.errors.some(issue => issue.includes('ambiguous quest "fixture-quest"')))
     return true
   })
 })

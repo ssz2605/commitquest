@@ -163,6 +163,8 @@ becomes `null-pointer-phantom`). Explicit IDs must be lowercase kebab-case
 and unique across the catalog. References by legacy display name remain
 supported; new content can reference IDs. Classes may also identify known file
 patterns through `pattern_ids`.
+Renaming a file changes its generated ID unless the content has an explicit
+`id`.
 
 Quests live in `data/quests/`. Their optional `prerequisites` can use quest
 IDs or legacy names, and the optional `period` (`daily`, `weekly`, or
