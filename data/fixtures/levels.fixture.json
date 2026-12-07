@@ -1,0 +1,25 @@
+﻿{
+  "$schema_note": "Shared level fixture. Canonical source for tests/docs; do not duplicate level thresholds elsewhere.",
+  "id": "levels-v1",
+  "version": 1,
+  "formula": "totalXpForLevel(L) = round(100 * (L - 1) ^ 1.5)",
+  "maxLevel": 99,
+  "rules": {
+    "level1StartsAt": 0,
+    "levelUpWhen": "totalXp >= totalXpForLevel(L) and totalXp < totalXpForLevel(L+1) (or L == maxLevel)",
+    "capBehavior": "XP may continue to accrue but level is capped at 99"
+  },
+  "levels": [
+    { "level": 1, "totalXp": 0 },
+    { "level": 2, "totalXp": 100 },
+    { "level": 3, "totalXp": 283 },
+    { "level": 4, "totalXp": 520 },
+    { "level": 5, "totalXp": 800 },
+    { "level": 10, "totalXp": 2700 },
+    { "level": 11, "totalXp": 3162 },
+    { "level": 12, "totalXp": 3648 },
+    { "level": 20, "totalXp": 8282 },
+    { "level": 50, "totalXp": 34300 },
+    { "level": 99, "totalXp": 97015 }
+  ]
+}

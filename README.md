@@ -1,27 +1,27 @@
-# CommitQuest
+﻿# CommitQuest
 
 ```
-  ╔═══════════════════════════════════════════════════════════╗
-  ║                                                           ║
-  ║    > You have mass mass mass mass mass mass mass mass     ║
-  ║                                                           ║
-  ║    Just kidding.                                          ║
-  ║                                                           ║
-  ║    > You have mass mass mass mass mass mass mass mass     ║
-  ║                                                           ║
-  ║    Ok that's a bug. Let's start over.                     ║
-  ║                                                           ║
-  ╚═══════════════════════════════════════════════════════════╝
+  â•”â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•—
+  â•‘                                                           â•‘
+  â•‘    > You have mass mass mass mass mass mass mass mass     â•‘
+  â•‘                                                           â•‘
+  â•‘    Just kidding.                                          â•‘
+  â•‘                                                           â•‘
+  â•‘    > You have mass mass mass mass mass mass mass mass     â•‘
+  â•‘                                                           â•‘
+  â•‘    Ok that's a bug. Let's start over.                     â•‘
+  â•‘                                                           â•‘
+  â•šâ•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 ```
 
 ```
-  ╔═══════════════════════════════════════════════════════════╗
-  ║                                                           ║
-  ║    > You wake up in a dark repository.                    ║
-  ║    > There is a README in front of you.                   ║
-  ║    > You read it.                                         ║
-  ║                                                           ║
-  ╚═══════════════════════════════════════════════════════════╝
+  â•”â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•—
+  â•‘                                                           â•‘
+  â•‘    > You wake up in a dark repository.                    â•‘
+  â•‘    > There is a README in front of you.                   â•‘
+  â•‘    > You read it.                                         â•‘
+  â•‘                                                           â•‘
+  â•šâ•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 ```
 
 CommitQuest is a game that plays itself. You don't press buttons or
@@ -39,15 +39,15 @@ didn't choose any of it. Your code did.
 ## How the game reads your code
 
 ```
-  You push a commit ─────────────────────> +10 XP
-  You get a PR merged ───────────────────> Boss fight
-  You review someone's PR ───────────────> +25 XP, Guardian buff
-  You open an issue ─────────────────────> Quest accepted
-  You close an issue ────────────────────> Quest complete, +20 XP
-  CI passes ─────────────────────────────> Shield restored
-  CI fails ──────────────────────────────> Cursed. Stats drop.
-  7+ day commit streak ──────────────────> 1.5x multiplier on all XP
-  30+ day streak ────────────────────────> 3.0x. You're a machine.
+  You push a commit â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€> +10 XP
+  You get a PR merged â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€> Boss fight
+  You review someone's PR â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€> +25 XP, Guardian buff
+  You open an issue â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€> Quest accepted
+  You close an issue â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€> Quest complete, +20 XP
+  CI passes â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€> Shield restored
+  CI fails â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€> Cursed. Stats drop.
+  7+ day commit streak â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€> 1.5x multiplier ("Focused" label)
+  30+ day streak â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€> 3.0x. You're a machine.
 ```
 
 ## You don't pick a class. Your code picks it for you.
@@ -69,33 +69,33 @@ be added by anyone (they're just JSON files).
 When the CLI is built, running `commitquest` will print something like this:
 
 ```
-  ╔══════════════════════════════════════════╗
-  ║  COMMITQUEST                              ║
-  ╠══════════════════════════════════════════╣
-  ║                                           ║
-  ║  Name:   parthdagia05                     ║
-  ║  Class:  Full Stack Ranger                ║
-  ║  Level:  12                               ║
-  ║  XP:     1,847 / 4,157                    ║
-  ║  [################............]  44%      ║
-  ║                                           ║
-  ║  STR  24  ████████░░    Commit volume     ║
-  ║  INT  18  ██████░░░░    Reviews given     ║
-  ║  DEX  31  ██████████    Streak length     ║
-  ║  CON  15  █████░░░░░    Repo diversity    ║
-  ║                                           ║
-  ║  Streak: 9 days (1.5x multiplier)         ║
-  ║  Buff:   Focused (+50% XP)                ║
-  ║                                           ║
-  ║  Equipped:                                ║
-  ║    Coffee of Infinite Focus               ║
-  ║    Debugger's Lens                        ║
-  ║                                           ║
-  ║  Last battle:                             ║
-  ║    Defeated Null Pointer Phantom           ║
-  ║    +50 XP, looted Debugger's Lens         ║
-  ║                                           ║
-  ╚══════════════════════════════════════════╝
+  â•”â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•—
+  â•‘  COMMITQUEST                              â•‘
+  â• â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•£
+  â•‘                                           â•‘
+  â•‘  Name:   parthdagia05                     â•‘
+  â•‘  Class:  Full Stack Ranger                â•‘
+  â•‘  Level:  12                               â•‘
+  â•‘  XP:     1,847 / 3,648                    â•‘
+  â•‘  [################............]  51%      â•‘
+  â•‘                                           â•‘
+  â•‘  STR  24  â–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–‘â–‘    Commit volume     â•‘
+  â•‘  INT  18  â–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–‘â–‘â–‘â–‘    Reviews given     â•‘
+  â•‘  DEX  31  â–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–ˆ    Streak length     â•‘
+  â•‘  CON  15  â–ˆâ–ˆâ–ˆâ–ˆâ–ˆâ–‘â–‘â–‘â–‘â–‘    Repo diversity    â•‘
+  â•‘                                           â•‘
+  â•‘  Streak: 9 days (1.5x multiplier)         â•‘
+  â•‘  Buff:   Focused (streak tier label)                â•‘
+  â•‘                                           â•‘
+  â•‘  Equipped:                                â•‘
+  â•‘    Coffee of Infinite Focus               â•‘
+  â•‘    Debugger's Lens                        â•‘
+  â•‘                                           â•‘
+  â•‘  Last battle:                             â•‘
+  â•‘    Defeated Null Pointer Phantom           â•‘
+  â•‘    +50 XP, looted Debugger's Lens         â•‘
+  â•‘                                           â•‘
+  â•šâ•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 ```
 
 That CLI doesn't exist yet. Someone needs to build it.
@@ -140,15 +140,15 @@ as a JSON file:
 
 ```
   data/
-  ├── monsters/           Things that want to kill you
-  │   └── null-pointer-phantom.json
-  ├── items/              Things that make you stronger
-  │   └── debuggers-lens.json
-  ├── achievements/       Things you did that matter
-  │   └── first-blood.json
-  ├── classes/            What your code says about you
-  │   └── backend-mage.json
-  └── schemas/            The law. Every file must obey these.
+  â”œâ”€â”€ monsters/           Things that want to kill you
+  â”‚   â””â”€â”€ null-pointer-phantom.json
+  â”œâ”€â”€ items/              Things that make you stronger
+  â”‚   â””â”€â”€ debuggers-lens.json
+  â”œâ”€â”€ achievements/       Things you did that matter
+  â”‚   â””â”€â”€ first-blood.json
+  â”œâ”€â”€ classes/            What your code says about you
+  â”‚   â””â”€â”€ backend-mage.json
+  â””â”€â”€ schemas/            The law. Every file must obey these.
 ```
 
 The schemas define what fields each entity needs. The validator
@@ -167,19 +167,19 @@ git clone https://github.com/<your-username>/commitquest.git
 cd commitquest
 ```
 
-### Step 3: Make sure you have Node.js 18+
+### Step 3: Make sure you have Node.js 22+
 
 ```bash
 node --version
 ```
 
-If that says `v18` or higher, skip ahead. Otherwise install it:
+If that says `v22` or higher, skip ahead. Otherwise install it:
 
 ```bash
 # Using nvm (recommended)
 curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
-nvm install 18
-nvm use 18
+nvm install 22
+nvm use 22
 ```
 
 Or download it from [nodejs.org](https://nodejs.org).
@@ -191,8 +191,16 @@ npm install
 npm test
 ```
 
-All four data files should pass. If one fails, read the error, check
+All data files should pass. If one fails, read the error, check
 the schema, fix the file.
+
+Working on code? These are the checks CI runs:
+
+```bash
+npm run lint        # ESLint, including engine/CLI boundary rules
+npm run typecheck   # tsc --noEmit over JSDoc types (checkJs)
+npm test            # content validation + unit tests
+```
 
 ### Step 5: Connect to upstream
 
@@ -252,3 +260,4 @@ version: fork, branch, build, validate, PR.
 ## License
 
 [MIT](LICENSE)
+
