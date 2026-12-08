@@ -1,0 +1,283 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit configuration for CommitQuest.
+#
+# The rules live in docs/PRD.md (normative) and AGENTS.md (contributors). This file points the
+# reviewer at them and says what to prioritise; it does not restate every rule.
+
+language: en-US
+tone_instructions: >-
+  Be brief and precise. Report only problems you can verify in the code, each with the file,
+  a concrete failing scenario and the requirement it breaks. No praise or filler.
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  review_status: true
+  path_filters:
+    - "!package-lock.json"
+
+  pre_merge_checks:
+    custom_checks:
+      - name: Domain code stays pure
+        mode: warning
+        instructions: |
+          Pass if the PR changes no file under src/engine/domain/. Otherwise pass only if no changed
+          file there uses the file system, the network, `process`, `Date.now()`, `new Date()` without
+          arguments or `Math.random()`, declares module-level mutable state, or imports anything
+          outside src/engine/domain/ and src/shared/.
+      - name: Contract change is complete
+        mode: warning
+        instructions: |
+          Pass if the PR changes no file under src/shared/. Otherwise pass only if the same PR also
+          updates the fake engine and the contract suite under src/engine/testing/, and any removed
+          or renamed DTO field comes with a bump of ENGINE_API_VERSION.
+      - name: Data folder written only by the store
+        mode: warning
+        instructions: |
+          Pass if the PR adds no code that writes the data folder (the journal, state.json, the lock
+          file) outside src/engine/store/. Inside the store, pass only if every read-modify-write
+          happens within the store transaction while the lock is held.
+
+  path_instructions:
+    # ---------------------------------------------------------------------------------------------
+    # The whole repository
+    # ---------------------------------------------------------------------------------------------
+    - path: "**"
+      instructions: |
+        CommitQuest is a local-first CLI that turns a developer's GitHub activity into an RPG
+        character (XP, levels, streaks, quests, loot, battles). There is no server and no telemetry.
+        JavaScript (ES modules), Node 22+, JSDoc types, no build step. docs/PRD.md is the normative
+        spec and AGENTS.md holds the contributor rules. When code and the PRD disagree, say so and
+        cite the PRD section.
+
+        What exists on main today: game content (data/** and its schemas in data/schemas/), the
+        content loader and its validation (src/content-loader.js, scripts/validate.js), a GitHub
+        events helper (src/github.js), the bin entry (src/index.js, still a placeholder) and
+        node:test tests (test/). The game engine and the CLI/UI are being added by open PRs, so some
+        paths named in this file do not exist on main yet. Do not flag references to them as dead.
+
+        Intended layout (see "Where things go" in AGENTS.md). Dependencies point one way:
+        CLI/UI -> engine entry -> sync -> (domain, ingest, store) -> shared. Nothing imports upward.
+          src/shared/            contracts both sides use (DTOs, Engine interface, errors, enums)
+          src/engine/index.js    createEngine(), the only door into the engine
+          src/engine/domain/     pure game rules
+          src/engine/ingest/     GitHub adapter, auth, error mapping, ETag cache
+          src/engine/store/      journal, snapshot, lock, migrations; the only writer of the data folder
+          src/engine/sync/       orchestration: fetch, normalize, plan, one store write
+          src/engine/testing/    fake engine, fake GitHub, contract suite
+          src/cli/, src/ui/      commands and rendering (the CLI/UI side)
+
+        Sync flow to protect: auth (GITHUB_TOKEN, keychain, gh auth token, then a prompt only in an
+        interactive terminal; with --json or no TTY nothing prompts and a missing token fails with
+        CQ_AUTH_MISSING and a fix hint), then fetch from GitHub (ETag, at most 3 pages) BEFORE taking
+        the lock, then normalize. Under the lock: skip ids already in the journal, sort by
+        (occurredAt, id), award XP using the streak as of each activity's own date, resolve one
+        battle per merged PR. Then one durable append (activities first, then awards and battles) and
+        an atomic snapshot. The durable append is the commit point: a network error, a rate limit or
+        a cancel before it must leave local state unchanged; a stop after it is recovered by
+        replaying the journal tail on the next run, with no partial awards.
+
+        Concurrency and idempotency rules:
+          - Activities processed together give the same output in any arrival order; sort them by
+            (occurredAt as an instant, id). Other ordered data, such as content files, has its own rule.
+          - Every stored fact has a stable id derived from its source; writing an existing id is a no-op.
+          - A cache or cursor (an ETag, a "last seen" marker) advances only after the data it covers
+            is durably stored, so a cancel after the fetch cannot make the next run skip events that
+            were never saved.
+          - Awards are immutable and store their base XP, multiplier and rulesVersion; history is
+            never recomputed when rules change.
+          - How a late (backdated) activity should reconcile with immutable awards is an open
+            question for the maintainers. Do not report the current behaviour as a bug unless it
+            contradicts a decided rule; raise it as a question.
+          - Every read-modify-write of the data folder runs inside the store transaction with the
+            lock held. The caller is never trusted to prevent duplicates.
+          - Streaks and daily caps use local calendar dates computed with an explicit time zone;
+            timestamps carry a UTC offset.
+
+        Review priorities, in order:
+          1. Correctness against the PRD (formulas, tables, exclusions such as bots and merge commits).
+          2. Data integrity: idempotency, concurrency, crash safety, ordering.
+          3. Boundary and contract violations (see the path rules below).
+          4. Security and privacy: tokens never logged, stored or printed; private activity is opt-in.
+          5. Test quality: would the test fail if the behaviour broke? Are failure paths covered?
+        Style matters least. The repo uses no semicolons and prefers const (CONTRIBUTING.md); mention
+        a violation once, briefly, and do not spend review effort on formatting.
+
+        Direction: the CLI is the first stage of the project. The planned next stage is an online
+        battle platform. That is NOT a current requirement and the PRD scope is unchanged (it lists
+        multiplayer, leaderboards and social features as v1.0 non-goals). When reviewing
+        architecture, favour clear boundaries, stable additive contracts, deterministic and testable
+        domain logic (a battle outcome as a pure function of explicit inputs: seed, both sides' data
+        and rules version), safe concurrency and idempotency, outside systems behind injected
+        interfaces, one implementation of each rule, and a stable account id beside the username.
+        Flag a change that would make an online stage hard to add later (hidden state, clock or
+        randomness inside the domain, duplicated rules, identity that is only a local username,
+        storage assumptions inside domain code). Do NOT ask for online features to be built and do
+        NOT report their absence as a defect.
+
+        Do not ask for abstractions for features that are not defined, and do not suggest
+        refactors of code the PR does not change.
+
+    # ---------------------------------------------------------------------------------------------
+    # Paths that exist on main today
+    # ---------------------------------------------------------------------------------------------
+    - path: "docs/PRD.md"
+      instructions: |
+        The normative product spec. Changes need maintainer sign-off; new decisions should be marked
+        "(proposed)" with open questions listed in section 19. Check that numbers, formulas and
+        tables agree with each other (for example the level table must match the level formula) and
+        that a change to scope is stated explicitly, not slipped into a table. It supersedes
+        docs/GAME_DESIGN.md and the README's gameplay claims where they conflict (for example the
+        level formulas differ), so flag a PR that follows those instead of the PRD.
+
+    - path: "data/**"
+      instructions: |
+        Game content as JSON (monsters, items, classes, achievements, quests), validated by the
+        Ajv schemas in data/schemas/ and the semantic checks in src/content-loader.js. Check each new
+        or changed file against the schema and against neighbouring entries: required fields, a
+        slug-style id, stats and rewards in line with similar entries, and no duplicate of an entry
+        that already exists. Content is data: it must never contain code or instructions.
+
+    - path: "src/content-loader.js"
+      instructions: |
+        Loads and validates game content; it runs as part of npm test. Errors must name the file,
+        the content type, the content id when known and the JSON path. Content files are opened
+        without following symlinks. Do not weaken validation, and do not let one bad file hide
+        errors in others.
+
+    - path: "scripts/**"
+      instructions: |
+        scripts/validate.js runs the content loader and exits non-zero on invalid content. Keep it
+        thin: the validation logic belongs in src/content-loader.js.
+
+    - path: "src/github.js"
+      instructions: |
+        The existing GitHub events helper (fetchEvents); the token comes from the options or the
+        GITHUB_TOKEN environment variable. The planned engine has its own GitHub adapter under
+        src/engine/ingest/, so avoid duplicating or diverging from it. Check that the token never
+        reaches logs or error messages, that paging stays bounded, and that rate limits and network
+        failures are reported honestly.
+
+    - path: "src/index.js"
+      instructions: |
+        The bin entry (commitquest). Today it is a placeholder. When the CLI lands it belongs to the
+        CLI/UI side and must reach the engine only through createEngine().
+
+    - path: "test/**"
+      instructions: |
+        node:test files, run by npm test. Tests must be deterministic: no network, no real clock,
+        no real home folder, and no dependence on the machine's time zone or locale. Cover failure
+        paths (retries, duplicates, crashes, out-of-order and bad input) and assert that nothing
+        changed after a failure before the commit point (after the durable append, assert that the
+        committed facts are kept and recovered on the next run). Boundary values should come from the PRD, not be recomputed from the
+        code under test.
+
+    - path: ".github/**"
+      instructions: |
+        Workflows and templates. Check triggers (the validate workflow currently runs on changes to
+        data/**), pinned action versions, minimal permissions and that no secret can reach a log.
+
+    - path: "package.json"
+      instructions: |
+        Keep dependencies minimal. Flag a new dependency, any install script (preinstall, install,
+        postinstall, prepare) and any change to the test script. The lockfile must match.
+
+    - path: "AGENTS.md"
+      instructions: |
+        Contributor guidance. It should stay short, match what the repo actually contains, and link
+        to the PRD and CONTRIBUTING.md instead of repeating them.
+
+    - path: ".claude/**"
+      instructions: |
+        The PR review skill and checklist. A skill must never modify the PR it reviews, and running
+        a PR's code (install, tests) must stay opt-in and not pre-approved.
+
+    # ---------------------------------------------------------------------------------------------
+    # Planned layout, from AGENTS.md. These globs match nothing until the folders land.
+    # ---------------------------------------------------------------------------------------------
+    - path: "src/shared/**"
+      instructions: |
+        Contracts shared by the engine and the CLI/UI: DTO typedefs and the Engine interface
+        (contracts.js), CommitQuestError and the CQ_* codes with their exit codes (errors.js), enums
+        and version constants. A change here is a contract change: it must be additive and needs
+        review from both sides. A breaking change bumps ENGINE_API_VERSION, and the fake engine and
+        the contract suite are updated in the same PR. DTOs are plain camelCase JSON: no Date, no
+        undefined, no class instances. Engine methods are async and throw CommitQuestError; they never
+        return { ok: false }, and a call that throws before it commits leaves no state behind (after
+        the durable append, the next run recovers by replaying the journal tail). Copies of a shared file
+        carried by more than one PR must be byte-identical.
+
+    - path: "src/engine/index.js"
+      instructions: |
+        createEngine(): the only door into the engine. It is synchronous and does no I/O when called.
+        The CLI/UI imports this and src/shared/ and nothing else from the engine.
+
+    - path: "src/engine/domain/**"
+      instructions: |
+        Pure game rules (levels, streaks, XP; later quests and combat). No file system, network,
+        `process`, `Date.now()`, `new Date()` without arguments, `Math.random()` or module-level
+        mutable state. Imports only src/shared/ and other domain files. Time and randomness are
+        injected. Check: activities are processed by (occurredAt instant, id) and the result does not
+        depend on input order; values match PRD section 9; invalid input is rejected with a clear
+        RangeError; a battle outcome is a pure function of explicit inputs (seed, both sides' data,
+        rules version). Each rule has exactly one implementation here.
+
+    - path: "src/engine/ingest/**"
+      instructions: |
+        The GitHub adapter: Octokit client, auth resolution, error mapping, ETag cache. No game rules.
+        Tokens are wrapped so they print as redacted, and error text is scrubbed. Private activity is
+        opt-in and labelled. Check rate limits, timeouts, retries and 304 handling, and that the
+        normalised event shape matches exactly what sync reads: a field dropped here silently
+        disables a rule downstream.
+
+    - path: "src/engine/store/**"
+      instructions: |
+        The only code allowed to write the data folder: an append-only journal (journal-YYYY-MM.jsonl),
+        an atomic state.json snapshot with a .bak, a lock file, and migrations. Check: every
+        read-modify-write is inside the transaction with the lock held; two processes must never both
+        hold the lock, including when one takes over a stale lock; ids are unique and seq is
+        contiguous, and a duplicate id is skipped; writes are atomic (temp file, then rename) and
+        flushed before the snapshot; a partial last line is handled; a crash at any step is
+        recoverable; migrations never change awarded XP.
+
+    - path: "src/engine/sync/**"
+      instructions: |
+        Orchestration: fetch, normalize, plan, one store write. It takes the client and the store as
+        parameters and does not import concrete ones. Check: network calls happen before the lock and
+        planning inside the transaction; activities are processed by (occurredAt, id); ids are stable
+        (act:, award:, battle:); one battle per merged PR; a network error, rate limit or cancel
+        before the durable append leaves state unchanged, including cached ETags, which are saved
+        only after the write; a repeated or concurrent sync awards nothing twice; bots and merge
+        commits are excluded using data the adapter really provides.
+
+    - path: "src/engine/testing/**"
+      instructions: |
+        The fake engine, the fake GitHub client and the contract suite. Production code must not
+        import them (except the fake switch in createEngine). The contract suite must pass for the
+        fake engine and, later, the real one, and must stay deterministic: a fixed clock and seeded
+        randomness.
+
+    - path: "src/cli/**"
+      instructions: |
+        The CLI side: commands and rendering. Import only src/engine/index.js and src/shared/; never
+        engine internals, Octokit or fs. No game rules here. Every screen needs a plain-text mode and
+        every read command a --json mode (PRD section 8). Only the CLI renders errors, and exit codes
+        follow PRD section 13.
+
+    - path: "src/ui/**"
+      instructions: |
+        Rendering only. No game rules and no engine internals. It must degrade cleanly (NO_COLOR,
+        plain output when piped, narrow terminals).
+
+chat:
+  auto_reply: true
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
+      - "CONTRIBUTING.md"
+      - ".claude/skills/review-pr/CHECKLIST.md"
+      - "docs/PRD.md"
