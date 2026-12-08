@@ -7,6 +7,7 @@
 | **Supersedes** | `README` gameplay claims and `docs/GAME_DESIGN.md` where they conflict |
 | **Related** | `docs/architecture/*`, `docs/research/*` |
 | **Revision** | 2026-12-06 (proposed): the CLI surface (§7, §8.1, §8.10–8.11, §10, §12, §13, §18–20) is updated to the implemented Person B terminal UX. Pending ADR-000 sign-off by both developers on decisions D1–D5 (`docs/contract-requests.md`, added with the terminal UX PR). Game rules (§9) are unchanged. |
+| **Revision (compare)** | 2026-12-08 (proposed): adds a head-to-head comparison of two public GitHub profiles (§4, §7.7, §8.13, §9.10, §10, §12, §14, §16, §17, §19). Pending maintainer sign-off on the open questions in §19. |
 | **Rule** | This PRD is normative. Conflicts resolve in this order: PRD → MODULE_CONTRACTS → DATA_MODELS → research docs. |
 
 ---
@@ -63,7 +64,7 @@
 
 ### Non-goals (v1.0)
 
-- Multiplayer, leaderboards, or social features.
+- Multiplayer, leaderboards, accounts, or hosted social features. (A read-only comparison of two public profiles is not in this list; see §8.13.)
 - Web UI, mobile app, or hosted service.
 - Real-time streaming or push notifications.
 - Manual time tracking / non-GitHub activity.
@@ -148,6 +149,13 @@ Timezone and private-scope choices move to `config`/engine defaults (system time
 1. Sync interrupted (Ctrl+C / crash).
 2. Next run replays journal tail; no duplicate XP.
 3. `commitquest doctor` explains state, coverage, auth, rate limit; `--repair` fixes a corrupt tail/snapshot. (**Deferred**, D4: the engine's `doctor()` exists; the CLI command is not in the v1 terminal UX.)
+
+### 7.7 Compare with a friend (proposed)
+
+1. `commitquest compare octocat` compares you with `octocat`; `commitquest compare octocat torvalds` compares those two.
+2. Sees a side-by-side card for the same window: score, active days, longest streak and activity counts, with a winner or a draw, labeled "public activity, last 30 days".
+3. Running it again on the same data gives the same result. Nothing is saved.
+4. `--json` returns the same result for scripts.
 
 ---
 
@@ -280,6 +288,21 @@ Legend: **P0** = MVP, **P1** = v1.0 launch, **P2** = post-launch. Every requirem
 | FR-CONTENT-2 | P0 | Stable IDs (explicit or filename-derived); unique. | Duplicate/malformed IDs fail. |
 | FR-CONTENT-3 | P1 | Additive schema fields with legacy support. | Old files still load; migration adds `id`/`slot`. |
 | FR-CONTENT-4 | P1 | Quest content type + seed quests. | Quests load and rotate. |
+
+### 8.13 Compare (proposed)
+
+A head-to-head comparison of two public GitHub profiles. It is read-only and needs no accounts or server (see §9.10). Priorities are proposed; the open decisions are in §19.
+
+| ID | Priority | Requirement | Acceptance criteria |
+|---|---|---|---|
+| FR-CMP-1 | P2 | `compare <login> [<login>]` compares two GitHub users; with one login it compares the signed-in user with that login. | Unknown login → `CQ_NOT_FOUND`; the same login twice → `CQ_USAGE`; one login with no signed-in user → `CQ_USAGE` with a hint to give two. |
+| FR-CMP-2 | P2 | Only public activity is used for both users, even for the signed-in user, so the two sides are comparable. | Private events are never counted; the output says "public activity". |
+| FR-CMP-3 | P2 | Both users are scored by the same code with the canonical rules (§9.2), over the same window (§9.10). | The same events give the same score for either user; bot and merge-commit exclusions and daily caps apply to both. |
+| FR-CMP-4 | P2 | The window is the last 30 days, within GitHub's 300-event / 30-day limit, and the result is labeled when that limit truncates it. | A user who hits the event cap is labeled incomplete, not silently compared. |
+| FR-CMP-5 | P2 | Local dates for both users use UTC, and the output states it. | The same events give the same streak whoever runs the comparison; the time-zone note is shown. |
+| FR-CMP-6 | P2 | The command is read-only: it never writes the journal, snapshot or config, and does not store the other user's data. | The data folder is unchanged after a run. |
+| FR-CMP-7 | P2 | Works without a token for public data, uses a token when one is available, and reports rate limits honestly. | 403/429 → `CQ_RATE_LIMIT`, exit 4, reset shown; local data intact. |
+| FR-CMP-8 | P2 | `--json` returns a stable, deterministic result with both sides' metrics and the winner. | Schema-valid; no ANSI; the same input data gives identical output. Acceptance fixtures are added with the implementation. |
 
 ---
 
@@ -421,6 +444,16 @@ Window = 30 days unless configured.
 - Hidden achievements show as "???" until unlocked.
 - Seed set in §15.
 
+### 9.10 Head-to-head comparison (proposed)
+
+- **Inputs:** two logins and a window (default: the last 30 days ending now).
+- **Data:** public events only, for both users, so neither side gains from private work. Bots and merge commits are excluded as in §9.2.
+- **Score:** each activity is scored by §9.2 (base XP, daily commit tiers, streak multiplier). The streak is counted **within the window only**, as of each activity's date, so the "window score" can differ from a player's own character, which has full history. It must never be presented as the player's real level.
+- **Dates:** UTC dates for both users, because another user's time zone is not known.
+- **Shown:** window score, active days, longest streak in the window, and counts by kind (commits, PRs opened and merged, reviews, issues closed).
+- **Winner:** the higher window score; equal scores are a draw. (Proposed; §19.)
+- **Not compared:** level, class, items, quests and battles, which need full history or private data.
+
 ---
 
 ## 10. CLI surface
@@ -430,6 +463,7 @@ commitquest                       # dashboard (first run starts onboarding)
 commitquest init                  # onboarding: logo, rules, sign-in, first sync, reveal
 commitquest login | logout        # sign in / out of GitHub
 commitquest sync [--user <login>] # fetch + award (idempotent); --user pending R2
+commitquest compare <login> [<login>]  # head-to-head of two public profiles (proposed, §8.13)
 commitquest profile | sheet       # character sheet
 commitquest watch [--live]        # live activity feed
 commitquest battle [id]           # fight the boss a merged PR summoned
@@ -469,7 +503,7 @@ commitquest --version | --help
 | Reliability | Idempotent sync; crash-safe journal; atomic snapshot; no partial awards |
 | Portability | Windows 10+, macOS 12+, Linux; Node ≥ 22; Windows Terminal + cmd (ASCII fallback) |
 | Accessibility | `NO_COLOR`/`--no-color`, `--ascii`, plain output when piped or `TERM=dumb`, no color-only meaning, screen-reader-friendly plain mode, `--no-animation` |
-| Privacy | Local-only; no telemetry; redacted logs; tokens never printed |
+| Privacy | Local-only; no telemetry; redacted logs; tokens never printed; `compare` reads only public data about others and stores none of it |
 | Security | Keychain/env tokens; least privilege; HTTPS; no `eval`; slug-validated IDs |
 | Maintainability | Contracts + ADRs; domain pure; DI; ≥ 85% domain coverage; lint/typecheck |
 | Scriptability | `--json` envelope; stable exit codes; no prompts in non-TTY |
@@ -511,6 +545,10 @@ Previous table (still used by `src/shared/errors.js` `EXIT_CODES` until D1 is se
 | Two-dev merge conflicts | Rework | Frozen contracts; ownership; fake engine; integration schedule |
 | npm name taken | Launch delay | Verify early; scope fallback |
 | Rule changes rewrite history | Trust loss | Immutable awards; `rulesVersion`; ADR |
+| Compare uses public data only | Scores differ from players' own characters and private work is invisible | Label "public activity" and "window score"; never present it as the player's real level |
+| Rate limits when comparing | Failures | ETag, use a token when available, honest reset messages |
+| Gaming a head-to-head | Meaningless results | Same caps and bot/merge exclusions as normal scoring; window score only |
+| Time zones differ between users | Streaks off by a day | UTC for both; state it |
 
 ---
 
@@ -537,12 +575,15 @@ Previous table (still used by `src/shared/errors.js` `EXIT_CODES` until D1 is se
 | **M2 Game systems** | streaks, stats, class, battles, loot, inventory, achievements | fixtures for each; plain + interactive views |
 | **M3 Polish** | quests, doctor, error states, a11y, docs, content | quality gates; UX review |
 | **M4 Launch** | npm publish, README, demo GIF, release notes | launch checklist (§18) |
+| **M5 Compare** (proposed) | `compare` command and its engine service and contract | the same events give the same result; no writes; `--json` stable |
 
 ---
 
 ## 17. Out of scope (explicit)
 
 Leaderboards, accounts, cloud sync, web/mobile, GitHub comments/actions from the tool, CI-status gameplay, multiplayer, real-time notifications, plugins, themes, localization (v1), mouse-first TUI, cryptocurrency/NFT anything.
+
+A read-only comparison of two public profiles (§8.13) is not multiplayer or a leaderboard: it needs no accounts, no server and no stored data about the other user.
 
 ---
 
@@ -579,6 +620,12 @@ Leaderboards, accounts, cloud sync, web/mobile, GitHub comments/actions from the
 9. Which deferred commands return after v1 (`stats`, `status`, `doctor`, `export`, `quests claim`), and is claiming manual in the UI? (D4)
 10. Is `--dry-run` (FR-JSON-2) still wanted for v1?
 11. Where do timezone and private-scope choices live without the onboarding steps (config only)?
+12. Compare: is it part of v1.0 or a later milestone (proposed here as M5)? Who signs off on §8.13 and §9.10?
+13. Compare: which window options are wanted, given GitHub's 300-event / 30-day limit?
+14. Compare: is the winner the higher window score, and how are ties broken (currently a draw)? Which metrics are shown?
+15. Compare: should private activity ever count (for example if both users opt in), or stay excluded?
+16. Compare: may results be cached or exported as a shareable card, or must nothing be stored?
+17. Compare: how does it relate to `sync --user` (request R2) in §10?
 
 ---
 
