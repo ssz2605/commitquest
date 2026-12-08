@@ -1,0 +1,313 @@
+// @ts-check
+/**
+ * Append-only journal (DATA_MODELS.md §3): `journal-YYYY-MM.jsonl` files in the
+ * data folder, one JSON entry per line, each with a global, increasing `seq`.
+ *
+ * - Entries are folded by `seq`, never by timestamp.
+ * - Every entry has a stable namespaced `id`; appending an id that already
+ *   exists is skipped, so retries and repeated syncs never duplicate data.
+ *   Equip/unequip entries are state changes, not facts, and get `equip:<seq>`.
+ * - One write is one group. When it holds more than one entry, the first
+ *   carries `batch: <n>` (this entry and the next n-1 belong together). A group
+ *   cut short at the end of the journal (a crash or a short write) is dropped
+ *   whole, so a battle is never replayed without its XP or item grant. The
+ *   caller's stable ids make re-running the write safe. Entries without
+ *   `batch` stand alone.
+ * - A partial last line (a crash mid-write) is dropped too; with `repair` the
+ *   dropped bytes are also truncated from the file, once the rest of the
+ *   journal has been validated. A bad line anywhere else is corruption: the
+ *   journal is never guessed at.
+ * - An `xp_award` or `battle` that names an `activityId` must come after
+ *   that activity (§3.6 write order).
+ */
+import { existsSync, readdirSync, readFileSync, truncateSync } from 'node:fs';
+import { join } from 'node:path';
+import { CommitQuestError } from '../../shared/errors.js';
+import { appendDurable } from './fsx.js';
+
+export const JOURNAL_SCHEMA_VERSION = 1;
+const FILE_PATTERN = /^journal-(\d{4})-(\d{2})\.jsonl$/;
+
+/** Required id prefix per entry type (§3.2). */
+export const ENTRY_ID_PREFIX = Object.freeze({
+  activity: 'act:',
+  xp_award: 'award:',
+  battle: 'battle:',
+  achievement_unlock: 'ach:',
+  item_grant: 'item:',
+  item_equip: 'equip:',
+  item_unequip: 'equip:',
+  quest_claim: 'quest:',
+  buff_grant: 'buff:',
+  buff_expire: 'buff:',
+  adjustment: 'adj:',
+  snapshot: 'snap:',
+});
+
+/** Types whose id is assigned from `seq` and never deduped. */
+const STATE_CHANGE_TYPES = new Set(['item_equip', 'item_unequip']);
+
+/**
+ * @typedef {{
+ *   seq: number, id: string, type: keyof typeof ENTRY_ID_PREFIX, at: string,
+ *   schemaVersion: number, payload: Record<string, any>, batch?: number
+ * }} JournalEntry
+ * @typedef {{ id?: string, type: JournalEntry['type'], payload: Record<string, any>, at?: string }} NewEntry
+ */
+
+/** @param {string} message @param {object} [details] */
+const corrupt = (message, details) =>
+  new CommitQuestError('CQ_DATA_CORRUPT', message, {
+    hint: 'Run `commitquest doctor`. Your journal was left untouched.',
+    details,
+  });
+
+/** @param {unknown} e @returns {string|null} problem, or null when valid */
+export function envelopeProblem(e) {
+  if (typeof e !== 'object' || e === null || Array.isArray(e)) return 'not an object';
+  const x = /** @type {Record<string, any>} */ (e);
+  if (!Number.isInteger(x.seq) || x.seq < 1) return 'bad seq';
+  if (!Object.prototype.hasOwnProperty.call(ENTRY_ID_PREFIX, x.type)) return `unknown type ${String(x.type)}`;
+  if (
+    typeof x.id !== 'string' ||
+    !x.id.startsWith(ENTRY_ID_PREFIX[/** @type {keyof typeof ENTRY_ID_PREFIX} */ (x.type)])
+  )
+    return 'bad id';
+  if (typeof x.at !== 'string' || Number.isNaN(Date.parse(x.at))) return 'bad at';
+  if (!Number.isInteger(x.schemaVersion) || x.schemaVersion < 1) return 'bad schemaVersion';
+  if (typeof x.payload !== 'object' || x.payload === null || Array.isArray(x.payload)) return 'bad payload';
+  if (x.batch !== undefined && (!Number.isInteger(x.batch) || x.batch < 2)) return 'bad batch';
+  return null;
+}
+
+/**
+ * @param {{ dir: string, clock?: { now(): Date } }} options
+ */
+export function createJournal({ dir, clock = { now: () => new Date() } }) {
+  /** @type {Set<string>} */
+  let ids = new Set();
+  /** Ids of activity entries only: awards and battles may refer to nothing else. @type {Set<string>} */
+  let activityIds = new Set();
+  let lastSeq = 0;
+  /** @type {string|null} */
+  let lastFile = null;
+
+  function files() {
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .filter((name) => FILE_PATTERN.test(name))
+      .sort();
+  }
+
+  /**
+   * Read every entry, sorted by seq.
+   * @param {{ repair?: boolean }} [options]  repair: truncate a partial last line (caller holds the lock)
+   * @returns {{ entries: JournalEntry[], truncatedBytes: number }}
+   */
+  function read({ repair = false } = {}) {
+    /** @type {JournalEntry[]} */
+    let entries = [];
+    /** Where each entry's line starts, for cutting an incomplete group off. @type {Map<JournalEntry, { name: string, offset: number }>} */
+    const starts = new Map();
+    /** Bytes to keep in the newest file, when its end must be dropped. @type {number|null} */
+    let keep = null;
+    let newestSize = 0;
+    const names = files();
+    names.forEach((name, fileIndex) => {
+      const file = join(dir, name);
+      const text = readFileSync(file, 'utf8');
+      const isLastFile = fileIndex === names.length - 1;
+      const endsClean = text.length === 0 || text.endsWith('\n');
+      const lines = text.split('\n');
+      const tail = lines.pop() ?? ''; // text after the last newline: '' when the file ends cleanly
+      if (isLastFile) newestSize = Buffer.byteLength(text);
+      if (!endsClean) {
+        if (!isLastFile)
+          throw corrupt(`${name} ends with a partial line but is not the newest journal file.`, { file: name });
+        keep = Buffer.byteLength(text) - Buffer.byteLength(tail);
+      }
+      let offset = 0;
+      lines.forEach((line, i) => {
+        const lineStart = offset;
+        offset += Buffer.byteLength(line) + 1;
+        if (line.trim() === '') return;
+        let entry;
+        try {
+          entry = JSON.parse(line);
+        } catch {
+          throw corrupt(`${name} line ${i + 1} is not valid JSON.`, { file: name, line: i + 1 });
+        }
+        // The version comes first: a newer writer's records may not pass today's type and payload rules.
+        if (typeof entry === 'object' && entry !== null && Number.isInteger(entry.schemaVersion)) {
+          if (entry.schemaVersion > JOURNAL_SCHEMA_VERSION) {
+            throw new CommitQuestError('CQ_SCHEMA_MIGRATION', 'This journal was written by a newer CommitQuest.', {
+              hint: 'Update CommitQuest to keep using this data.',
+              details: { file: name, line: i + 1, schemaVersion: entry.schemaVersion },
+            });
+          }
+        }
+        const problem = envelopeProblem(entry);
+        if (problem) throw corrupt(`${name} line ${i + 1}: ${problem}.`, { file: name, line: i + 1 });
+        starts.set(entry, { name, offset: lineStart });
+        entries.push(entry);
+      });
+    });
+    entries.sort((a, b) => a.seq - b.seq);
+
+    // Whole groups only. One cut short at the very end is dropped; a broken one anywhere else is corruption.
+    for (let i = 0; i < entries.length; i += 1) {
+      const size = entries[i].batch;
+      if (!size) continue;
+      const present = Math.min(size, entries.length - i);
+      for (let k = 1; k < present; k += 1) {
+        if (entries[i + k].seq !== entries[i].seq + k)
+          throw corrupt(`The write group at seq ${entries[i].seq} is missing entries.`);
+      }
+      if (i + size > entries.length) {
+        const at = /** @type {{ name: string, offset: number }} */ (starts.get(entries[i]));
+        if (at.name !== names[names.length - 1])
+          throw corrupt(`A write group at seq ${entries[i].seq} is incomplete but is not in the newest journal file.`);
+        keep = Math.min(keep ?? Infinity, at.offset);
+        entries = entries.slice(0, i);
+        break;
+      }
+      i += size - 1;
+    }
+
+    const seen = new Set();
+    for (let i = 0; i < entries.length; i += 1) {
+      if (i > 0 && entries[i].seq === entries[i - 1].seq)
+        throw corrupt(`Duplicate seq ${entries[i].seq} in the journal.`);
+      if (seen.has(entries[i].id) && !STATE_CHANGE_TYPES.has(entries[i].type)) {
+        throw corrupt(`Duplicate id ${entries[i].id} in the journal.`, { id: entries[i].id });
+      }
+      seen.add(entries[i].id);
+    }
+
+    // Everything kept has passed validation, so it is now safe to cut the dropped end off.
+    const truncatedBytes = keep === null ? 0 : newestSize - keep;
+    if (repair && keep !== null && truncatedBytes > 0) truncateSync(join(dir, names[names.length - 1]), keep);
+
+    ids = seen;
+    activityIds = new Set(entries.filter((e) => e.type === 'activity').map((e) => e.id));
+    lastSeq = entries.length ? entries[entries.length - 1].seq : 0;
+    lastFile = names.length ? names[names.length - 1] : null;
+    return { entries, truncatedBytes };
+  }
+
+  /** Target file: this month's, but never older than the newest existing file. */
+  function targetFile() {
+    const now = clock.now();
+    const current = `journal-${now.toISOString().slice(0, 7)}.jsonl`;
+    return lastFile && lastFile > current ? lastFile : current;
+  }
+
+  /**
+   * Turn new entries into journal entries (seq, id, timestamp) and drop ids
+   * that already exist. Writes nothing. Call `read()` first, under the lock.
+   * @param {NewEntry[]} batch
+   * @returns {{ entries: JournalEntry[], skipped: string[] }}
+   */
+  function prepare(batch) {
+    const at = clock.now().toISOString();
+    /** @type {JournalEntry[]} */
+    const appended = [];
+    /** @type {string[]} */
+    const skipped = [];
+    const batchIds = new Set();
+    const batchActivities = new Set();
+    let seq = lastSeq;
+    for (const item of batch) {
+      const type = item?.type;
+      if (!Object.prototype.hasOwnProperty.call(ENTRY_ID_PREFIX, type)) {
+        throw new TypeError(`journal.append: unknown entry type ${String(type)}`);
+      }
+      if (typeof item.payload !== 'object' || item.payload === null)
+        throw new TypeError(`journal.append: ${type} needs a payload`);
+      const stateChange = STATE_CHANGE_TYPES.has(type);
+      if (!stateChange) {
+        if (typeof item.id !== 'string' || !item.id.startsWith(ENTRY_ID_PREFIX[type])) {
+          throw new TypeError(`journal.append: ${type} id must start with "${ENTRY_ID_PREFIX[type]}"`);
+        }
+        if (ids.has(item.id) || batchIds.has(item.id)) {
+          skipped.push(item.id);
+          continue;
+        }
+      }
+      const activityId = item.payload.activityId;
+      if ((type === 'xp_award' || type === 'battle') && activityId !== undefined) {
+        // Only an activity counts: an item or a battle with that id is not what an award is for.
+        if (typeof activityId !== 'string' || (!activityIds.has(activityId) && !batchActivities.has(activityId))) {
+          throw new CommitQuestError(
+            'CQ_STATE_CONFLICT',
+            `${item.id} refers to ${String(activityId)}, which is not an activity in the journal yet.`,
+            {
+              details: { id: item.id, activityId },
+            },
+          );
+        }
+      }
+      seq += 1;
+      const entry = {
+        seq,
+        id: stateChange ? `equip:${seq}` : /** @type {string} */ (item.id),
+        type,
+        at: item.at ?? at,
+        schemaVersion: JOURNAL_SCHEMA_VERSION,
+        payload: item.payload,
+      };
+      // Check the record exactly as it will be written, so what the reader rejects never reaches the disk.
+      /** @type {JournalEntry} */
+      let wire;
+      try {
+        wire = JSON.parse(JSON.stringify(entry));
+      } catch (err) {
+        throw new TypeError(`journal.append: ${entry.id} cannot be written as JSON: ${/** @type {Error} */ (err).message}`);
+      }
+      const problem = envelopeProblem(wire);
+      if (problem) throw new TypeError(`journal.append: ${entry.id}: ${problem}`);
+      batchIds.add(entry.id);
+      if (type === 'activity') batchActivities.add(entry.id);
+      appended.push(wire);
+    }
+    if (appended.length > 1) appended[0].batch = appended.length;
+    return { entries: appended, skipped };
+  }
+
+  /**
+   * Write prepared entries in one durable append.
+   * @param {JournalEntry[]} entries  from `prepare()`, with nothing appended in between
+   */
+  function commit(entries) {
+    if (!entries.length) return;
+    if (entries[0].seq !== lastSeq + 1)
+      throw new Error('journal.commit: entries were not prepared against the current journal');
+    const file = targetFile();
+    appendDurable(join(dir, file), entries.map((e) => JSON.stringify(e)).join('\n') + '\n');
+    lastFile = file;
+    lastSeq = entries[entries.length - 1].seq;
+    for (const e of entries) {
+      ids.add(e.id);
+      if (e.type === 'activity') activityIds.add(e.id);
+    }
+  }
+
+  /** prepare + commit in one step. @param {NewEntry[]} batch */
+  function append(batch) {
+    const { entries, skipped } = prepare(batch);
+    commit(entries);
+    return { appended: entries, skipped };
+  }
+
+  return {
+    read,
+    prepare,
+    commit,
+    append,
+    /** @param {string} id */
+    has: (id) => ids.has(id),
+    get lastSeq() {
+      return lastSeq;
+    },
+  };
+}
