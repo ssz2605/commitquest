@@ -850,3 +850,56 @@ describe('privacy marks', () => {
     assert.equal(corrections(store), 0)
   })
 })
+
+describe('copies of one event in a batch', () => {
+  const bareMerge = (n, id, visibility = 'public') => ({
+    ...ev('PullRequestEvent', { action: 'closed', number: n, title: `PR ${n}`, merged: true }, '2026-12-06T10:00:00Z', {
+      id,
+    }),
+    visibility,
+  })
+
+  it('a private copy after a public one keeps a new activity out without the opt-in', async () => {
+    const store = memoryStore()
+    let calls = 0
+    const resolveBattle = () => {
+      calls += 1
+      return { outcome: 'win', seed: 1 }
+    }
+    const publicCopy = prMerged(41, '2026-12-06T10:00:00Z', { id: 401 })
+    const result = await sync([publicCopy, { ...publicCopy, visibility: 'private' }], store, { resolveBattle })
+    assert.equal(result.newActivities, 0)
+    assert.equal(store.journal.length, 0, 'nothing recorded or awarded')
+    assert.equal(calls, 0)
+  })
+
+  it('a private copy after a public one marks a recorded activity private', async () => {
+    const store = memoryStore()
+    const publicCopy = prMerged(42, '2026-12-06T10:00:00Z', { id: 402 })
+    await sync([publicCopy], store)
+    await sync([publicCopy, { ...publicCopy, visibility: 'private' }], store)
+    assert.ok(store.journal.some((e) => e.id === 'private:act:rest:PullRequestEvent:402'))
+  })
+
+  it('a sparse copy before an enriched one does not lose the node id', async () => {
+    const store = memoryStore()
+    await sync([bareMerge(43, 403)], store)
+    const enriched = prMerged(43, '2026-12-06T10:00:00Z', { id: 403 })
+    await sync([bareMerge(43, 403), enriched], store, { resolveBattle: () => null })
+    assert.ok(
+      store.journal.some((e) => e.id === 'pr-id:act:rest:PullRequestEvent:403'),
+      'the node id is kept',
+    )
+    const later = await runSync({
+      client: fakeClient([], { notModified: true }),
+      store,
+      username: USER,
+      clock,
+      resolveBattle: () => ({ outcome: 'win', seed: 1 }),
+    })
+    assert.deepEqual(
+      later.battles.map((b) => b.id),
+      ['battle:PR_43'],
+    )
+  })
+})

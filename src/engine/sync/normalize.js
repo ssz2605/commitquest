@@ -154,10 +154,30 @@ export function normalizeEvents(events, ctx) {
   for (const e of events) {
     const result = normalizeEvent(e, ctx)
     if ('excluded' in result) excluded[result.excluded] = (excluded[result.excluded] ?? 0) + 1
-    else if (!byId.has(result.activity.id)) byId.set(result.activity.id, result.activity)
+    else {
+      const seen = byId.get(result.activity.id)
+      byId.set(result.activity.id, seen ? combineCopies(seen, result.activity) : result.activity)
+    }
   }
   const activities = [...byId.values()].sort(compareActivities)
   return { activities, excluded }
+}
+
+/**
+ * Two copies of the same event in one batch are combined, never one dropped: the result is private if either copy
+ * is (privacy only tightens), and each detail comes from whichever copy has it, so a sparse copy can't hide a PR
+ * node id the other carries. The planner decides what a private result may be used for.
+ * @param {NormalizedActivity} first @param {NormalizedActivity} other @returns {NormalizedActivity}
+ */
+function combineCopies(first, other) {
+  /** @type {Record<string, unknown>} */
+  const details = { ...first.payload.details }
+  for (const [key, value] of Object.entries(other.payload.details ?? {})) if (details[key] == null) details[key] = value
+  const repository = first.payload.repository && {
+    ...first.payload.repository,
+    private: Boolean(first.payload.repository.private || other.payload.repository?.private),
+  }
+  return { ...first, payload: { ...first.payload, repository, details: /** @type {any} */ (details) } }
 }
 
 /** (occurredAt, id) ascending. @param {NormalizedActivity} a @param {NormalizedActivity} b */
