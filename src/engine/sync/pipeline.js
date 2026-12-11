@@ -306,7 +306,11 @@ export async function runSync({
   const corrections = (p?.corrections ?? []).filter((c) => appendedIds.has(c.id))
   const newActivities = (p?.fresh ?? []).filter((a) => appendedIds.has(a.id))
 
-  if (!activities.length && !resolveBattle) report({ phase: 'save', message: 'Nothing to save', percent: 90 })
+  if (!activities.length && !resolveBattle) {
+    report({ phase: 'save', message: 'Nothing to save', percent: 90 })
+    // No transaction ran, so nothing has committed: an abort raised at normalize or save still cancels (FR-SYNC-8).
+    checkCancelled(signal)
+  }
   // The journal is written now. A throwing observer must not turn a committed run into a failed one, because a
   // retry would find every entry already recorded and could not report them again.
   try {

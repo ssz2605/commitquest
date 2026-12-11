@@ -510,6 +510,26 @@ describe('runSync', () => {
     assert.deepEqual(store.entries(), before)
   })
 
+  for (const phase of ['normalize', 'save']) {
+    it(`honours a cancel raised at ${phase} when there is nothing to save`, async () => {
+      const store = memoryStore()
+      await sync([push(1)], store)
+      const before = store.entries()
+      const controller = new AbortController()
+      await assert.rejects(
+        runSync({
+          client: fakeClient([push(1)], { notModified: true }),
+          store,
+          username: USER,
+          signal: controller.signal,
+          onProgress: (p) => p.phase === phase && controller.abort(),
+        }),
+        (e) => e.code === 'CQ_CANCELLED' && e.exitCode === 130,
+      )
+      assert.deepEqual(store.entries(), before)
+    })
+  }
+
   it('a callback that throws at save leaves nothing written', async () => {
     const store = memoryStore()
     await sync([push(1)], store)
