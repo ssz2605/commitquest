@@ -469,7 +469,13 @@ export function runEngineContract({ name, create, holdLock }) {
         };
         await assertRejectsWith(engine.sync({ onProgress: cancelAtSave }), 'CQ_CANCELLED');
         assert.equal(JSON.stringify(await engine.getProfile()), before);
-        assert.ok((await engine.sync()).newActivities >= 0);
+        // The retry must still find what the cancelled run would have recorded: nothing was consumed.
+        const fresh = await create('mid-game');
+        const expected = await fresh.sync();
+        const retry = await engine.sync();
+        assert.ok(expected.newActivities > 0, 'the fixture has pending activity');
+        assert.equal(retry.newActivities, expected.newActivities);
+        assert.equal(retry.xpAwarded, expected.xpAwarded);
       });
 
       it('throws CQ_AUTH_MISSING after logout', async () => {

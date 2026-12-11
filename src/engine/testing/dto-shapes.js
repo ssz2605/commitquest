@@ -6,7 +6,7 @@
  * replace it later without changing the suite.
  *
  * Spec language:
- *   'string' | 'number' | 'integer' | 'boolean' | 'date' | 'date-time' | 'any'
+ *   'string' | 'number' | 'integer' | 'boolean' | 'date' | 'date-time' | 'object' | 'any'
  *   nullable(spec)   oneOf(...values)   arrayOf(spec)   record(spec, keys?)
  *   { key: spec, 'optional?': spec }   (objects reject unknown keys)
  */
@@ -25,6 +25,7 @@ const NULLABLE = Symbol('nullable');
 const ONE_OF = Symbol('oneOf');
 const ARRAY = Symbol('array');
 const RECORD = Symbol('record');
+const ANY_OF = Symbol('anyOf');
 
 /** @param {any} spec */
 export const nullable = (spec) => ({ [NULLABLE]: spec });
@@ -34,6 +35,8 @@ export const oneOf = (...values) => ({ [ONE_OF]: values });
 export const arrayOf = (spec) => ({ [ARRAY]: spec });
 /** @param {any} spec @param {readonly string[]} [keys] */
 export const record = (spec, keys) => ({ [RECORD]: { spec, keys } });
+/** A value that fits at least one of the shapes. @param {...any} specs */
+export const anyOf = (...specs) => ({ [ANY_OF]: specs });
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
@@ -50,6 +53,8 @@ export function checkShape(value, spec, path = '$') {
     switch (spec) {
       case 'any':
         return value === undefined ? bad('a value') : [];
+      case 'object':
+        return typeof value === 'object' && value !== null && !Array.isArray(value) ? [] : bad('object');
       case 'string':
         return typeof value === 'string' ? [] : bad('string');
       case 'number':
@@ -69,6 +74,10 @@ export function checkShape(value, spec, path = '$') {
     }
   }
   if (spec[NULLABLE] !== undefined) return value === null ? [] : checkShape(value, spec[NULLABLE], path);
+  if (spec[ANY_OF]) {
+    const fits = spec[ANY_OF].some((/** @type {any} */ inner) => checkShape(value, inner, path).length === 0);
+    return fits ? [] : bad('a value of the declared types');
+  }
   if (spec[ONE_OF]) return spec[ONE_OF].includes(value) ? [] : bad(`one of ${JSON.stringify(spec[ONE_OF])}`);
   if (spec[ARRAY]) {
     if (!Array.isArray(value)) return bad('array');
@@ -222,7 +231,7 @@ const ItemDTO = {
   rarity,
   slot,
   statBonus: record('number', STAT_KEYS),
-  effects: arrayOf('any'),
+  effects: arrayOf('object'),
   flavor: nullable('string'),
   unique: 'boolean',
 };
@@ -371,7 +380,7 @@ export const SHAPES = Object.freeze({
       node: 'string',
       os: 'string',
       terminal: 'string',
-      color: 'any',
+      color: anyOf('boolean', 'string'),
       unicode: 'boolean',
       tty: 'boolean',
     },
@@ -407,7 +416,7 @@ export const SHAPES = Object.freeze({
       color: oneOf('auto', 'always', 'never'),
       unicode: oneOf('auto', 'always', 'never'),
       animation: 'boolean',
-      width: 'any',
+      width: anyOf(oneOf('auto'), 'number'),
     },
   },
   ExportResult: { path: 'string', bytes: 'integer', createdAt: 'date-time' },
@@ -415,7 +424,7 @@ export const SHAPES = Object.freeze({
     code: oneOf(...Object.keys(EXIT_CODES)),
     message: 'string',
     'hint?': 'string',
-    'details?': 'any',
+    'details?': 'object',
     exitCode: 'integer',
   },
 });

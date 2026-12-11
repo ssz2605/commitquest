@@ -15,7 +15,7 @@
  * TypeError, since that is a mistake in the test, not in the environment.
  */
 import { ENGINE_API_VERSION } from '../../shared/contracts.js';
-import { CommitQuestError, isErrorCode } from '../../shared/errors.js';
+import { CommitQuestError, isCommitQuestError, isErrorCode } from '../../shared/errors.js';
 import {
   INIT_METHODS,
   QUEST_STATUSES,
@@ -95,6 +95,20 @@ function fail(code, message, options = {}) {
     hint: options.hint ?? defaultHint,
     details: options.details,
   });
+}
+
+/**
+ * The calendar-quarter season (PRD section 19) that contains `date`, in UTC.
+ * @param {Date} date
+ */
+function seasonOf(date) {
+  const year = date.getUTCFullYear();
+  const quarter = Math.floor(date.getUTCMonth() / 3) + 1;
+  return {
+    id: `${year}-S${quarter}`,
+    start: isoDate(new Date(Date.UTC(year, (quarter - 1) * 3, 1))),
+    end: isoDate(new Date(Date.UTC(year, quarter * 3, 0))),
+  };
 }
 
 /** @template T @param {T} value @returns {T} */
@@ -250,8 +264,11 @@ export function createFakeEngine(options = {}) {
 
   const lockedError = () => fail('CQ_LOCKED', undefined, { details: { lockFile: `${paths.dataDir}/commitquest.lock` } });
 
+  // True while caller code (`onProgress`) runs inside init or sync. A write from that callback is refused, as
+  // another process would be, so a later rollback can never erase a write the caller saw succeed.
+  let callingBack = false;
   function requireUnlocked() {
-    if (locked) throw lockedError();
+    if (locked || callingBack) throw lockedError();
   }
 
   let busy = false;
@@ -315,7 +332,7 @@ export function createFakeEngine(options = {}) {
         total: g.achievements.length,
         recent: unlocked.slice(-3).reverse(),
       },
-      season: { id: '2026-S4', start: '2026-10-01', end: '2026-12-31' },
+      season: seasonOf(now()),
       coverage: g.coverage,
       updatedAt: g.lastSyncAt,
     };
@@ -404,9 +421,17 @@ export function createFakeEngine(options = {}) {
     };
   }
 
-  function totals() {
+  /**
+   * Totals over activity, battles and claims on or after the local date `from` (all time when omitted).
+   * @param {string} [from]
+   */
+  function totals(from) {
     const g = requireGame();
-    const count = (/** @type {string} */ kind) => g.activity.filter((a) => a.kind === kind).length;
+    const inRange = (/** @type {string | null} */ at) =>
+      Boolean(at) && (!from || isoDate(new Date(/** @type {string} */ (at))) >= from);
+    const activity = g.activity.filter((a) => inRange(a.occurredAt));
+    const battles = g.battles.filter((b) => inRange(b.occurredAt));
+    const count = (/** @type {string} */ kind) => activity.filter((a) => a.kind === kind).length;
     return {
       commits: count('commit'),
       prsOpened: count('pr_opened'),
@@ -414,11 +439,11 @@ export function createFakeEngine(options = {}) {
       reviews: count('review'),
       issuesOpened: 0,
       issuesClosed: count('issue_closed'),
-      repos: new Set(g.activity.map((a) => a.repository)).size,
-      xpEarned: g.activity.reduce((sum, a) => sum + a.xpAwarded, 0),
-      battlesWon: g.battles.filter((b) => b.outcome === 'win').length,
-      battlesLost: g.battles.filter((b) => b.outcome === 'loss').length,
-      questsCompleted: g.quests.filter((q) => q.claimedAt).length,
+      repos: new Set(activity.map((a) => a.repository)).size,
+      xpEarned: activity.reduce((sum, a) => sum + a.xpAwarded, 0),
+      battlesWon: battles.filter((b) => b.outcome === 'win').length,
+      battlesLost: battles.filter((b) => b.outcome === 'loss').length,
+      questsCompleted: g.quests.filter((q) => inRange(q.claimedAt)).length,
     };
   }
 
@@ -432,7 +457,20 @@ export function createFakeEngine(options = {}) {
     const g = requireGame();
     const startedAt = now().toISOString();
     const report = (/** @type {string} */ phase, /** @type {string} */ message, /** @type {number} */ percent) => {
-      if (typeof onProgress === 'function') onProgress({ phase, message, percent });
+      if (typeof onProgress !== 'function') return;
+      callingBack = true;
+      try {
+        onProgress({ phase, message, percent });
+      } catch (error) {
+        // Keep the error contract: a caller's own failure still reaches the caller as a CommitQuestError.
+        if (isCommitQuestError(error)) throw error;
+        throw new CommitQuestError('CQ_UNKNOWN', 'The progress callback failed.', {
+          cause: error,
+          hint: 'Check the onProgress handler; nothing was saved.',
+        });
+      } finally {
+        callingBack = false;
+      }
     };
     if (!mode.offline) {
       report('auth', `Signed in as ${auth.username}`, 5);
@@ -514,7 +552,8 @@ export function createFakeEngine(options = {}) {
       const demo = opts.demo === true;
       if (!demo && auth.method === 'none') throw fail('CQ_AUTH_MISSING');
       const includePrivate = opts.includePrivate === true;
-      if (!demo && includePrivate && !auth.scopes.includes('repo'))
+      // Also for a demo: the saved choice carries over to the first real sync, which would then need the scope.
+      if (includePrivate && !auth.scopes.includes('repo'))
         throw fail('CQ_SCOPE_MISSING', undefined, { details: { scope: 'repo' } });
       const backfillDays = opts.backfillDays ?? config.backfill.days;
       const username = demo ? 'demo-hero' : (opts.username ?? /** @type {string} */ (auth.username));
@@ -557,8 +596,9 @@ export function createFakeEngine(options = {}) {
       if (opts.includePrivate !== undefined) {
         // Opting in or out for this and later syncs, like `init`.
         config = { ...config, scope: { ...config.scope, includePrivate: opts.includePrivate } };
-        g.coverage = { ...g.coverage, privateIncluded: opts.includePrivate };
       }
+      // Coverage reports what this sync actually read, including a choice inherited from the config.
+      g.coverage = { ...g.coverage, privateIncluded: includePrivate };
       // incremental: events only. backfill: also re-reads the contribution calendar
       // for the window. full: backfill plus a fresh event read (no ETag), and it
       // records lastFullSyncAt.
@@ -603,7 +643,8 @@ export function createFakeEngine(options = {}) {
       optionalInt(opts.windowDays, 1, 365, 'windowDays');
       const windowDays = opts.windowDays ?? 30;
       const c = characterDTO();
-      const t = totals();
+      const from = isoDate(addDays(now(), -(windowDays - 1)));
+      const t = totals(from);
       const labels = { str: 'Strength', int: 'Intelligence', dex: 'Dexterity', con: 'Constitution' };
       const formulas = {
         str: 'commits / 4 + base',
@@ -634,7 +675,7 @@ export function createFakeEngine(options = {}) {
           xp: c.xp.total,
           battlesWon: t.battlesWon,
         },
-        window: { from: isoDate(addDays(now(), -windowDays)), to: isoDate(now()) },
+        window: { from, to: isoDate(now()) },
       };
     }),
 
@@ -642,11 +683,13 @@ export function createFakeEngine(options = {}) {
       const opts = inputObject(input, 'getStatus');
       optionalEnum(opts.period, STATUS_PERIODS, 'period');
       const period = opts.period ?? 'week';
-      const days = { week: 7, month: 30, season: 91, all: 3650 }[/** @type {'week'} */ (period)];
+      // A season is the calendar quarter (PRD section 19); the other periods count back from today.
+      const days = { week: 7, month: 30, all: 3650 }[/** @type {'week'} */ (period)];
+      const from = period === 'season' ? seasonOf(now()).start : isoDate(addDays(now(), -(days - 1)));
       const c = characterDTO();
-      const t = totals();
+      const t = totals(from);
       return {
-        period: { from: isoDate(addDays(now(), -days)), to: isoDate(now()), label: period },
+        period: { from, to: isoDate(now()), label: period },
         totals: t,
         deltas: period === 'all' ? null : { commits: 3, xpEarned: 120, reviews: -1 },
         streak: c.streak,
@@ -779,6 +822,7 @@ export function createFakeEngine(options = {}) {
       status: method(() => authStatus()),
       login: method((input) => {
         const opts = inputObject(input, 'auth.login');
+        optionalBool(opts.useKeychain, 'useKeychain');
         requireUnlocked();
         if (opts.token !== undefined) {
           if (typeof opts.token !== 'string' || !TOKEN_PATTERN.test(opts.token)) throw fail('CQ_AUTH_INVALID');

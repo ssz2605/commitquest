@@ -524,7 +524,8 @@ function midGame(now) {
     battles: Array.from({ length: 6 }, (_, i) => buildBattle(i, addDays(now, -(6 - i) * 2), stats)),
     activity: buildActivity(now, 12, 0),
     pending: buildActivity(now, 3, 20, 0.5), // newer than lastSyncAt (3 hours ago), never in the future
-    coverage: coverage(now, { backfillDays: 90, includePrivate: false }),
+    // The last sync was a full one, so both timestamps are the same moment.
+    coverage: coverage(new Date(now.getTime() - 3 * 3_600_000), { backfillDays: 90, includePrivate: false }),
     lastSyncAt: new Date(now.getTime() - 3 * 3_600_000).toISOString(),
   };
 }
@@ -556,7 +557,7 @@ function endGame(now) {
     battles: Array.from({ length: 40 }, (_, i) => buildBattle(i, addDays(now, -(40 - i)), stats)),
     activity: buildActivity(now, 20, 0),
     pending: [],
-    coverage: coverage(now, { backfillDays: 365, includePrivate: true }),
+    coverage: coverage(new Date(now.getTime() - 10 * 60_000), { backfillDays: 365, includePrivate: true }),
     lastSyncAt: new Date(now.getTime() - 10 * 60_000).toISOString(),
   };
 }

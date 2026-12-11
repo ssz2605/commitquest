@@ -31,6 +31,84 @@ describe('fake engine', () => {
     assert.equal(daily.periodKey, '2027-03-01');
   });
 
+  it('derives the season and the season period from the clock', async () => {
+    const spring = createFakeEngine({ clock: { now: () => new Date('2027-03-01T08:00:00.000Z') } });
+    assert.deepEqual((await spring.getProfile()).season, { id: '2027-S1', start: '2027-01-01', end: '2027-03-31' });
+    const engine = createFakeEngine();
+    assert.equal((await engine.getStatus({ period: 'season' })).period.from, '2026-10-01');
+  });
+
+  it('counts totals only inside the requested window', async () => {
+    const engine = createFakeEngine();
+    const all = await engine.getStatus({ period: 'all' });
+    const week = await engine.getStatus({ period: 'week' });
+    const day = await engine.getStats({ windowDays: 1 });
+    assert.equal(day.window.from, day.window.to);
+    assert.ok(week.totals.battlesWon + week.totals.battlesLost < all.totals.battlesWon + all.totals.battlesLost);
+    assert.ok(day.totals.commits <= week.totals.commits);
+  });
+
+  it('reports the private-activity choice a sync actually used, including an inherited one', async () => {
+    const engine = createFakeEngine();
+    await engine.updateConfig({ scope: { includePrivate: true } });
+    await engine.sync();
+    assert.equal((await engine.getProfile()).coverage.privateIncluded, true);
+  });
+
+  it('rejects a non-boolean useKeychain', async () => {
+    const engine = createFakeEngine();
+    await assertRejectsWith(engine.auth.login({ token: 'ghp_' + 'a'.repeat(36), useKeychain: 'false' }), 'CQ_USAGE');
+  });
+
+  it('refuses a write from a progress callback, so a rollback cannot erase it', async () => {
+    const engine = createFakeEngine();
+    /** @type {Promise<unknown> | undefined} */
+    let inner;
+    await engine.sync({
+      onProgress: (p) => {
+        if (p.phase === 'normalize') inner = engine.updateConfig({ backfill: { days: 10 } });
+      },
+    });
+    await assertRejectsWith(/** @type {Promise<unknown>} */ (inner), 'CQ_LOCKED');
+  });
+
+  it('turns an ordinary error from a progress callback into a CommitQuestError and keeps no state', async () => {
+    const engine = createFakeEngine();
+    const before = JSON.stringify(await engine.getProfile());
+    await assertRejectsWith(
+      engine.sync({
+        onProgress: () => {
+          throw new Error('handler bug');
+        },
+      }),
+      'CQ_UNKNOWN',
+    );
+    assert.equal(JSON.stringify(await engine.getProfile()), before);
+  });
+
+  it('a demo init with includePrivate needs the repo scope too', async () => {
+    const engine = createFakeEngine({ scenario: 'new' });
+    await engine.auth.logout();
+    await assertRejectsWith(engine.init({ demo: true, includePrivate: true }), 'CQ_SCOPE_MISSING');
+  });
+
+  it('fixture sync times agree: the last full sync is never after the last sync', async () => {
+    for (const scenario of ['mid-game', 'end-game']) {
+      const p = await createFakeEngine({ scenario }).getProfile();
+      assert.ok(p.coverage.lastFullSyncAt && p.updatedAt);
+      assert.ok(p.coverage.lastFullSyncAt <= p.updatedAt, scenario);
+    }
+  });
+
+  it('DTO shapes check the declared unions', () => {
+    const config = { width: 'wide' };
+    assert.ok(checkShape(config.width, SHAPES.ConfigDTO.display.width).length > 0);
+    assert.deepEqual(checkShape(80, SHAPES.ConfigDTO.display.width), []);
+    assert.deepEqual(checkShape('auto', SHAPES.ConfigDTO.display.width), []);
+    assert.ok(checkShape(null, SHAPES.DoctorReport.environment.color).length > 0);
+    assert.ok(checkShape([1], SHAPES.ItemDTO.effects).length > 0);
+  });
+
   it('failNext rejects the next call only, with any error code', async () => {
     const engine = createFakeEngine();
     engine.failNext('CQ_RATE_LIMIT', { details: { resetAt: '2026-12-07T13:00:00.000Z' } });
