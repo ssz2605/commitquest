@@ -696,6 +696,31 @@ describe('store: migrations', () => {
     assert.equal(third.appended.length, 0, 'a retry still appends nothing')
   })
 
+  it('migrates old values when it has only the journal to rebuild from', async () => {
+    await openStore({ dataDir: dir }).write(pushEvent(1), { streak: { days: 3 } }, 'op-1')
+    const rename = {
+      from: 1,
+      to: 2,
+      migrate: (s) => ({ ...s, schemaVersion: 2, streak: s.streak && { currentDays: s.streak.days } }),
+    }
+    const dropSnapshots = () => {
+      for (const f of readdirSync(dir)) if (f.startsWith('state.json')) rmSync(join(dir, f))
+    }
+    dropSnapshots()
+    const store = openStore({ dataDir: dir, migrations: [rename], schemaVersion: 2 })
+    assert.deepEqual(store.load().state.streak, { currentDays: 3 })
+    await store.write(pushEvent(2))
+    assert.deepEqual(store.load().state.streak, { currentDays: 3 })
+    dropSnapshots()
+    const replayed = openStore({ dataDir: dir, migrations: [rename], schemaVersion: 2 }).load()
+    assert.deepEqual(replayed.state.streak, { currentDays: 3 }, 'old entries are migrated at the mark')
+    assert.equal(replayed.state.counters.activityEvents, 2)
+    await store.write(pushEvent(3), { streak: { currentDays: 5 } }, 'op-2')
+    dropSnapshots()
+    const later = openStore({ dataDir: dir, migrations: [rename], schemaVersion: 2 }).load().state
+    assert.deepEqual(later.streak, { currentDays: 5 }, 'entries after the mark are already new-shaped')
+  })
+
   it('backs up state.json before migrating it', async () => {
     await openStore({ dataDir: dir }).write(pushEvent(1))
     const v1 = readFileSync(join(dir, 'state.json'), 'utf8')
@@ -954,13 +979,16 @@ describe('store: review fixes', () => {
       assert.deepEqual(store.entries().find((e) => e.id === 'pr-id:act:rest:2').payload.details, details)
     })
 
-    it('records a private mark for a recorded activity, with no change to state', async () => {
+    it('records a private mark, even for an activity never recorded, with no change to state', async () => {
       const store = openStore({ dataDir: dir, clock: clock() })
       await store.write(pushEvent(1))
       const before = store.load().state
       const mark = (activityId, id = `private:${activityId}`) => ({ type: 'private_mark', id, payload: { activityId } })
-      await rejectsWith(store.write([mark('act:none')]), 'CQ_STATE_CONFLICT')
+      // A refused private copy is never recorded, but its mark must still outlive it.
+      assert.equal((await store.write([mark('act:none')])).appended.length, 1)
       await rejectsWith(store.write([mark('act:rest:1', 'private:act:rest:2')]), 'CQ_STATE_CONFLICT')
+      await rejectsWith(store.write([mark('', 'private:')]), 'CQ_STATE_CONFLICT')
+      await rejectsWith(store.write([mark(7, 'private:7')]), 'CQ_STATE_CONFLICT')
       assert.equal((await store.write([mark('act:rest:1')])).appended.length, 1)
       assert.equal((await store.write([mark('act:rest:1')])).appended.length, 0, 'a retry is skipped')
       const after = store.load().state
@@ -971,6 +999,36 @@ describe('store: review fixes', () => {
         ]),
         'CQ_STATE_CONFLICT',
       )
+    })
+
+    it('adds PR details learned later as their own entries, which must carry details', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() })
+      await store.write(pushEvent(1))
+      const update = (details, id = 'pr-id:act:rest:1:details:linesAdded') => ({
+        type: 'pr_identity',
+        id,
+        payload: { activityId: 'act:rest:1', prNodeId: 'P', ...(details === undefined ? {} : { details }) },
+      })
+      await rejectsWith(store.write([update(undefined)]), 'CQ_STATE_CONFLICT')
+      await rejectsWith(store.write([update({})]), 'CQ_STATE_CONFLICT')
+      await rejectsWith(
+        store.write([update({ linesAdded: 9 }, 'pr-id:act:rest:2:details:linesAdded')]),
+        'CQ_STATE_CONFLICT',
+      )
+      await store.write([
+        { type: 'pr_identity', id: 'pr-id:act:rest:1', payload: { activityId: 'act:rest:1', prNodeId: 'P' } },
+      ])
+      assert.equal((await store.write([update({ linesAdded: 9 })])).appended.length, 1)
+      assert.equal((await store.write([update({ linesAdded: 9 })])).appended.length, 0, 'a retry is skipped')
+    })
+
+    it('reserves schema mark ids for the store', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() })
+      await store.write(pushEvent(1))
+      const fake = { type: 'state_set', id: 'set:migration:9', payload: { values: {} } }
+      await rejectsWith(store.write([fake]), 'CQ_STATE_CONFLICT')
+      assert.equal(store.load().state.counters.activityEvents, 1, 'the store still opens')
+      assert.ok(!store.entries().some((e) => e.id === 'set:migration:9'))
     })
 
     it('applies the xp_correction entries sync writes', async () => {

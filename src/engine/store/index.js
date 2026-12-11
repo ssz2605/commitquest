@@ -82,6 +82,28 @@ export function openStore({
   /** A new state at the schema this store runs: the empty one, taken through the configured migrations. */
   const freshState = () => runMigrations(emptyState(), migrations, schemaVersion).state
 
+  /** Schema marks (`set:migration:<v>`) are the store's own; nothing else may write that id. */
+  const SCHEMA_MARK = /^set:migration:(\d+)$/
+  /**
+   * Replay the whole journal the way it was written. Entries before a schema mark are shaped for the older schema,
+   * so they fold onto the base empty state, and each mark first runs the migrations up to its version; the result
+   * is then migrated to the schema this store runs. Folding old entries onto an already-migrated state would keep
+   * old-shaped values under the new label.
+   * @param {JournalEntry[]} list @returns {StoreState}
+   */
+  const replayJournal = (list) => {
+    let state = emptyState()
+    let from = 0
+    list.forEach((entry, i) => {
+      const mark = entry.type === 'state_set' ? SCHEMA_MARK.exec(entry.id) : null
+      if (mark && Number(mark[1]) > state.schemaVersion) {
+        state = runMigrations(foldEntries(list.slice(from, i), state), migrations, Number(mark[1])).state
+        from = i
+      }
+    })
+    return runMigrations(foldEntries(list.slice(from), state), migrations, schemaVersion).state
+  }
+
   /**
    * Read the current state. With `repair` (only inside the transaction, lock held), also truncate a partial
    * journal line and back up before migrating. Damaged snapshots are only listed: the transaction moves them
@@ -98,7 +120,7 @@ export function openStore({
     // less must refuse it even with no snapshot to say so: replaying it would take newer-shaped values in under
     // the older label.
     const journalSchema = entries.reduce((max, e) => {
-      const m = e.type === 'state_set' ? /^set:migration:(\d+)$/.exec(e.id) : null
+      const m = e.type === 'state_set' ? SCHEMA_MARK.exec(e.id) : null
       return m ? Math.max(max, Number(m[1])) : max
     }, 1)
     if (journalSchema > schemaVersion) {
@@ -142,7 +164,7 @@ export function openStore({
     const rebuild = () => {
       if (rebuilt !== undefined) return rebuilt
       try {
-        rebuilt = foldEntries(entries, freshState())
+        rebuilt = replayJournal(entries)
       } catch (err) {
         if (/** @type {any} */ (err)?.code !== 'CQ_DATA_CORRUPT') throw err
         rebuilt = null
@@ -152,8 +174,6 @@ export function openStore({
     /** @type {Recovery} */
     const recovery = { source: 'empty', replayed: 0, truncatedBytes, damaged, quarantined: [], migratedFrom: [] }
 
-    /** @type {StoreState|null} */
-    let base = null
     for (const candidate of candidates) {
       if (candidate.state.meta.lastSeq > journal.lastSeq) {
         damaged.push({
@@ -221,26 +241,22 @@ export function openStore({
       return { state: folded, recovery, migratedSet, journalSchema }
     }
 
-    if (!base) {
-      if (entries.length === 0) {
-        if (damaged.length) {
-          throw new CommitQuestError(
-            'CQ_DATA_CORRUPT',
-            'Saved game data is damaged and there is no journal to rebuild it from.',
-            {
-              hint: 'Run `commitquest init --overwrite` to start over.',
-              details: { damaged },
-            },
-          )
-        }
-        return { state: null, recovery, migratedSet: {}, journalSchema }
+    if (entries.length === 0) {
+      if (damaged.length) {
+        throw new CommitQuestError(
+          'CQ_DATA_CORRUPT',
+          'Saved game data is damaged and there is no journal to rebuild it from.',
+          {
+            hint: 'Run `commitquest init --overwrite` to start over.',
+            details: { damaged },
+          },
+        )
       }
-      base = freshState()
-      recovery.source = 'journal'
+      return { state: null, recovery, migratedSet: {}, journalSchema }
     }
-
+    recovery.source = 'journal'
     recovery.replayed = entries.length
-    return { state: foldEntries(entries, /** @type {StoreState} */ (base)), recovery, migratedSet: {}, journalSchema }
+    return { state: replayJournal(entries), recovery, migratedSet: {}, journalSchema }
   }
 
   /**
@@ -303,6 +319,11 @@ export function openStore({
           hint: 'Nothing was saved. This is a bug in the caller; please report it.',
         })
       if (typeof set !== 'object' || set === null || Array.isArray(set)) throw refuse('set must be an object.')
+      for (const entry of plan.entries ?? []) {
+        if (typeof entry?.id === 'string' && entry.id.startsWith('set:migration:')) {
+          throw refuse(`${entry.id} is reserved for the store's schema migrations.`)
+        }
+      }
       for (const key of Object.keys(set)) if (!SETTABLE.includes(key)) throw refuse(`cannot set "${key}".`)
       // `set` is journaled and snapshotted as JSON, so it must survive JSON unchanged, checked before any write.
       let json

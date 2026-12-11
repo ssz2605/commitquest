@@ -23,10 +23,14 @@
  * - `pr_identity` (`pr-id:<activity id>`) records a merged PR's node id that
  *   its activity was written without, and optionally (`details`) what a later
  *   copy added to it, such as lines changed, so its battle can still be
- *   planned and settled on a later sync. It changes no state.
+ *   planned and settled on a later sync. Details learned after that are added
+ *   by `pr-id:<activity id>:details:<field,...>` entries, named for the fields
+ *   they fill, which must be non-empty. It changes no state.
  * - `private_mark` (`private:<activity id>`) records that a copy of an
  *   activity was private, so later runs keep treating it as private. It holds
- *   nothing else and changes no state.
+ *   nothing else and changes no state. It may name an activity that was never
+ *   recorded (a private copy a public-only run refused), so a later public copy
+ *   of the same event is still treated as private.
  * - An `xp_award`, `battle` or `pr_identity` that names an `activityId` must come after
  *   that activity (§3.6 write order).
  */
@@ -306,22 +310,30 @@ export function createJournal({ dir, clock = { now: () => new Date() } }) {
       const activityId = wire.payload.activityId
       if (type === 'pr_identity') {
         const nodeId = wire.payload.prNodeId
-        if (activityId === undefined || typeof nodeId !== 'string' || !nodeId || entry.id !== `pr-id:${activityId}`) {
+        const base = `pr-id:${activityId}`
+        const update = typeof entry.id === 'string' && entry.id.startsWith(`${base}:details:`)
+        if (activityId === undefined || typeof nodeId !== 'string' || !nodeId || (entry.id !== base && !update)) {
           throw badWrite(`${entry.id} needs an activityId matching its id and a prNodeId.`, { id: entry.id })
         }
         const details = wire.payload.details
         if (details !== undefined && (typeof details !== 'object' || details === null || Array.isArray(details))) {
           throw badWrite(`${entry.id}: details must be an object.`, { id: entry.id })
         }
+        if (update && (!details || Object.keys(details).length === 0)) {
+          throw badWrite(`${entry.id} adds details, so it needs some.`, { id: entry.id })
+        }
       }
       // An award for an activity must name it, so it can never be credited without one.
       if (type === 'xp_award' && wire.payload.entryType === 'activity' && activityId === undefined) {
         throw badWrite(`${entry.id} is an activity award but names no activityId.`, { id: entry.id })
       }
-      if (type === 'private_mark' && (activityId === undefined || entry.id !== `private:${activityId}`)) {
+      if (
+        type === 'private_mark' &&
+        (typeof activityId !== 'string' || !activityId || entry.id !== `private:${activityId}`)
+      ) {
         throw badWrite(`${entry.id} needs an activityId matching its id.`, { id: entry.id })
       }
-      const refersToActivity = ['xp_award', 'xp_correction', 'battle', 'pr_identity', 'private_mark'].includes(type)
+      const refersToActivity = ['xp_award', 'xp_correction', 'battle', 'pr_identity'].includes(type)
       if (refersToActivity && activityId !== undefined) {
         // Only an activity counts: an item or a battle with that id is not what an award is for.
         if (typeof activityId !== 'string' || (!activityIds.has(activityId) && !batchActivities.has(activityId))) {
