@@ -679,8 +679,14 @@ describe('private history in a public-only run', () => {
     await sync([bare], store)
     const privateCopy = { ...prMerged(22, '2026-12-06T10:00:00Z', { id: 202 }), visibility: 'private' }
     await sync([privateCopy], store, { includePrivate: true, resolveBattle: () => null })
-    const identity = store.journal.find((e) => e.type === 'pr_identity')
-    assert.equal(identity.payload.private, true)
+    assert.ok(
+      store.journal.some((e) => e.id === 'pr-id:act:rest:PullRequestEvent:202'),
+      'the node id is kept',
+    )
+    assert.ok(
+      store.journal.some((e) => e.id === 'private:act:rest:PullRequestEvent:202'),
+      'and marked private',
+    )
     let calls = 0
     const resolveBattle = () => {
       calls += 1
@@ -749,8 +755,8 @@ describe('private history in a public-only run', () => {
     const privateCopy = { ...prMerged(24, '2026-12-06T10:00:00Z', { id: 210 }), visibility: 'private' }
     await sync([privateCopy], store, { includePrivate: true, resolveBattle: () => null })
     assert.deepEqual(
-      store.journal.filter((e) => e.type === 'pr_identity').map((e) => [e.id, e.payload.private]),
-      [['pr-id:act:rest:PullRequestEvent:210:private', true]],
+      store.journal.filter((e) => e.type === 'pr_identity' || e.type === 'private_mark').map((e) => e.id),
+      ['private:act:rest:PullRequestEvent:210'],
     )
     let calls = 0
     const resolveBattle = () => {
@@ -771,12 +777,7 @@ describe('private history in a public-only run', () => {
     const plan = planEntries(activities, store.entries(), { resolveBattle: () => ({ outcome: 'win', seed: 1 }) })
     assert.deepEqual(
       plan.entries.map((e) => [e.id, e.payload]),
-      [
-        [
-          'pr-id:act:rest:PullRequestEvent:211:private',
-          { activityId: 'act:rest:PullRequestEvent:211', prNodeId: 'PR_25', private: true },
-        ],
-      ],
+      [['private:act:rest:PullRequestEvent:211', { activityId: 'act:rest:PullRequestEvent:211' }]],
       'only ids already known, nothing from the private copy',
     )
     assert.equal(plan.battles.length, 0)
@@ -801,5 +802,51 @@ describe('private history in a public-only run', () => {
     assert.equal(result.newActivities, 0)
     assert.equal(result.duplicatesSkipped, 0)
     assert.equal(store.journal.length, 0)
+  })
+})
+
+describe('privacy marks', () => {
+  const bareMerge = (n, id, visibility = 'public') => ({
+    ...ev('PullRequestEvent', { action: 'closed', number: n, title: `PR ${n}`, merged: true }, '2026-12-06T10:00:00Z', {
+      id,
+    }),
+    visibility,
+  })
+  const corrections = (store) => store.journal.filter((e) => e.type === 'xp_correction').length
+
+  it('keeps refusing a merge whose private copy had no node id', async () => {
+    const store = memoryStore()
+    await sync([bareMerge(31, 301)], store)
+    await sync([bareMerge(31, 301, 'private')], store) // no opt-in, sparse private copy
+    assert.ok(store.journal.some((e) => e.id === 'private:act:rest:PullRequestEvent:301'))
+    await sync([push(1, '2026-12-05T10:00:00Z', { id: 302 })], store)
+    assert.equal(corrections(store), 0, 'a public-only run does not correct the merge now known private')
+  })
+
+  it('stores no node id from a refused private copy, and a later public copy cannot unlock it', async () => {
+    const store = memoryStore()
+    await sync([bareMerge(32, 303)], store)
+    const privateFull = { ...prMerged(32, '2026-12-06T10:00:00Z', { id: 303 }), visibility: 'private' }
+    await sync([privateFull], store) // no opt-in
+    assert.equal(store.journal.filter((e) => e.type === 'pr_identity').length, 0, 'the private node id is not kept')
+    let calls = 0
+    const resolveBattle = () => {
+      calls += 1
+      return { outcome: 'win', seed: 1 }
+    }
+    await sync([prMerged(32, '2026-12-06T10:00:00Z', { id: 303 })], store, { resolveBattle })
+    assert.equal(calls, 0, 'a public-labeled copy does not undo the mark')
+    assert.equal(store.journal.filter((e) => e.type === 'pr_identity').length, 0, 'nor from a public-labeled one')
+    const optedIn = await sync([privateFull], store, { resolveBattle, includePrivate: true })
+    assert.equal(optedIn.battles.length, 1, 'with the opt-in it settles')
+  })
+
+  it('marks a private copy of any recorded activity, not only merges', async () => {
+    const store = memoryStore()
+    await sync([push(5, '2026-12-06T10:00:00Z', { id: 304 })], store)
+    await sync([{ ...push(5, '2026-12-06T10:00:00Z', { id: 304 }), visibility: 'private' }], store)
+    assert.ok(store.journal.some((e) => e.id === 'private:act:rest:PushEvent:304'))
+    await sync([push(1, '2026-12-05T10:00:00Z', { id: 305 })], store)
+    assert.equal(corrections(store), 0)
   })
 })

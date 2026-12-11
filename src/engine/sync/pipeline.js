@@ -185,62 +185,61 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
   }
   // A merge recorded while no resolver was wired in, or that the resolver could not settle, gets its battle on a
   // later sync: the battle id is still free, so it is planned now.
+  const batchCopy = new Map(activities.map((a) => [a.id, a]))
+  // Privacy is classified per activity and only ever tightens. An activity is private if its record says so, if a
+  // private_mark says an earlier copy was, or if a copy in this batch is. A private copy of an activity recorded as
+  // public leaves a private_mark, with or without the opt-in and holding nothing from the copy, so later runs (even
+  // an empty batch or a 304) keep treating it as private, for battles and corrections alike.
+  const marked = new Set(
+    journal.filter((e) => e.type === 'private_mark').map((e) => /** @type {any} */ (e).payload.activityId),
+  )
+  /** @type {Set<string>} */
+  const privateIds = new Set()
+  for (const e of journal) {
+    if (e.type !== 'activity') continue
+    const recordedPrivate = Boolean(/** @type {any} */ (e).payload.repository?.private)
+    const copyPrivate = Boolean(batchCopy.get(e.id)?.payload.repository?.private)
+    if (copyPrivate && !recordedPrivate && !marked.has(e.id)) {
+      const id = `private:${e.id}`
+      if (!known.has(id)) entries.push({ type: 'private_mark', id, payload: { activityId: e.id } })
+      known.add(id)
+    }
+    if (recordedPrivate || copyPrivate || marked.has(e.id)) privateIds.add(e.id)
+  }
   // A merge recorded without its PR node id learns it from a newer copy in this batch, or from the pr_identity
   // entry an earlier copy left. That entry is written whether or not the battle settles now, so a later sync that
   // fetches nothing (a 304, or an empty batch) can still plan it.
-  const batchCopy = new Map(activities.map((a) => [a.id, a]))
-  // Every identity record for a merge combines: any gives the node id, and any private one makes it private for
-  // good (`pr-id:<activity>:private` records a private copy seen after the node id was already known).
-  /** @type {Map<string, { prNodeId: string, private: boolean }>} */
+  /** @type {Map<string, string>} */
   const identities = new Map()
   for (const e of journal) {
     const p = /** @type {any} */ (e).payload
-    if (e.type !== 'pr_identity' || typeof p?.prNodeId !== 'string') continue
-    const seen = identities.get(p.activityId)
-    identities.set(p.activityId, {
-      prNodeId: seen?.prNodeId ?? p.prNodeId,
-      private: Boolean(seen?.private || p.private),
-    })
+    if (e.type === 'pr_identity' && typeof p?.prNodeId === 'string' && !identities.has(p.activityId)) {
+      identities.set(p.activityId, p.prNodeId)
+    }
   }
   for (const e of journal) {
     if (e.type !== 'activity') continue
     const recorded = /** @type {any} */ (e)
     if (recorded.payload.kind !== 'pr_merged') continue
+    const isPrivate = privateIds.has(e.id)
+    // Without the opt-in a private merge is not processed, and nothing from a private copy is kept but its mark.
+    if (isPrivate && !includePrivate) continue
     const copy = /** @type {any} */ (batchCopy.get(e.id))
-    // The run's privacy choice applies to recorded history too: no private merge reaches the resolver without it.
-    const identity = identities.get(e.id)
-    // A node id learned from a private copy stays private, even if the merge was first recorded as public.
-    const isPrivate = recorded.payload.repository?.private || copy?.payload.repository?.private || identity?.private
     // The newest copy carries the newest details (lines changed, for example), but a sparse copy must not hide a
     // PR node id that is already known, from the record or from an earlier pr_identity.
     const learned = copy?.payload.details?.prNodeId
-    const knownNodeId = recorded.payload.details?.prNodeId ?? identity?.prNodeId
-    const nodeId = knownNodeId ?? learned
-    const copyPrivate = Boolean(copy?.payload.repository?.private)
-    /** @param {string} id @param {boolean} priv @param {string} prNodeId */
-    const remember = (id, priv, prNodeId = nodeId) => {
-      if (!known.has(id))
-        entries.push({ type: 'pr_identity', id, payload: { activityId: e.id, prNodeId, private: priv } })
+    const recordedNodeId = recorded.payload.details?.prNodeId
+    const nodeId = recordedNodeId ?? identities.get(e.id) ?? learned
+    if (learned && !recordedNodeId && !identities.has(e.id)) {
+      const id = `pr-id:${e.id}`
+      if (!known.has(id)) entries.push({ type: 'pr_identity', id, payload: { activityId: e.id, prNodeId: learned } })
       known.add(id)
-    }
-    if (isPrivate && !includePrivate) {
-      // Refused this run, and kept refused: the marker holds only ids already known, nothing from the private copy.
-      if (copyPrivate && knownNodeId && !recorded.payload.repository?.private && !identity?.private) {
-        remember(`pr-id:${e.id}:private`, true, knownNodeId)
-      }
-      continue
-    }
-    if (learned && !recorded.payload.details?.prNodeId && !identity) remember(`pr-id:${e.id}`, copyPrivate)
-    // A private copy of a merge recorded as public is remembered even when the node id was already known, so a
-    // later public-only run (an empty batch or a 304) can't fall back to the old public label.
-    else if (copyPrivate && nodeId && !recorded.payload.repository?.private && !identity?.private) {
-      remember(`pr-id:${e.id}:private`, true)
     }
     // Details merge field by field: a newer copy adds what it knows, and a sparse one (nulls) hides nothing.
     const details = { ...recorded.payload.details }
     for (const [key, value] of Object.entries(copy?.payload.details ?? {})) if (value != null) details[key] = value
     // The opt-in allows processing a private merge, not relabeling it: the resolver sees the effective label.
-    const repository = { ...recorded.payload.repository, private: Boolean(isPrivate) }
+    const repository = { ...recorded.payload.repository, private: isPrivate }
     planBattle({
       ...recorded,
       payload: { ...recorded.payload, repository, details: { ...details, prNodeId: nodeId ?? null } },
@@ -274,11 +273,6 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
     }
     planBattle(activity)
   }
-  // A merge marked private by an identity record, or by a private copy in this batch, is private for corrections too.
-  const privateIds = new Set([
-    ...[...identities].filter(([, v]) => v.private).map(([id]) => id),
-    ...activities.filter((a) => a.payload.repository?.private).map((a) => a.id),
-  ])
   const corrections = planCorrections(journal, fresh, rules, known, includePrivate, privateIds)
   entries.push(...corrections)
   return {
