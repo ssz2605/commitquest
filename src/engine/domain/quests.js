@@ -224,11 +224,14 @@ export class QuestClaimError extends Error {
 
 /**
  * Plan a claim for a quest on today's board. Returns the journal entries to append: the claim, then its XP.
- * Quest XP is the content's `xp_reward` as is, with no streak multiplier (ADR-0001 D11).
+ * Quest XP is the content's `xp_reward` as is, with no streak multiplier (ADR-0001 D11). The award records
+ * `rulesVersion`, the engine's RULES_VERSION.
  * @param {{ quests: readonly Quest[], activities: readonly QuestActivity[], today: string,
- *   claims?: readonly QuestClaim[], questId: string }} input
+ *   claims?: readonly QuestClaim[], questId: string, rulesVersion: number }} input
  */
-export function planQuestClaim({ quests, activities, today, claims = [], questId }) {
+export function planQuestClaim({ quests, activities, today, claims = [], questId, rulesVersion }) {
+  if (!Number.isInteger(rulesVersion) || rulesVersion < 1)
+    throw new RangeError('rulesVersion must be a positive integer')
   const board = questBoard({ quests, activities, today, claims })
   const entry = Object.values(board)
     .flatMap((p) => p.quests)
@@ -260,6 +263,7 @@ export function planQuestClaim({ quests, activities, today, claims = [], questId
         baseXp: entry.xpReward,
         multiplier: 1,
         awardedXp: entry.xpReward,
+        rulesVersion,
       },
     })
   }

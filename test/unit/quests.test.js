@@ -151,10 +151,28 @@ describe('progress', () => {
   })
 })
 
+describe('shipped weekly quests', () => {
+  const status = (activities, questId) =>
+    questBoard({ quests: content, activities, today: '2026-12-05' }).weekly.quests.find((q) => q.questId === questId)
+      ?.status
+
+  it('Merge the Path needs three merges, as PRD section 15 says', () => {
+    const merges = (n) => Array.from({ length: n }, (_, i) => act('pr_merged', `2026-12-0${i + 1}`))
+    assert.equal(status(merges(2), 'merge-the-path'), 'active')
+    assert.equal(status(merges(3), 'merge-the-path'), 'completed')
+  })
+
+  it('Keep the Streak counts any qualifying activity, as its description says', () => {
+    const reviews = ['2026-12-01', '2026-12-02', '2026-12-03'].map((d) => act('pr_reviewed', d))
+    assert.equal(status(reviews, 'keep-the-streak'), 'completed')
+    assert.match(content.find((q) => q.id === 'keep-the-streak').description, /review/)
+  })
+})
+
 describe('claiming', () => {
   const activities = [act('commit', '2026-12-05'), act('pr_merged', '2026-12-01'), act('pr_merged', '2026-12-02')]
   const claim = (claims = [], questId = 'd-commit') =>
-    planQuestClaim({ quests: pool, activities, today: '2026-12-05', claims, questId })
+    planQuestClaim({ quests: pool, activities, today: '2026-12-05', claims, questId, rulesVersion: 1 })
 
   it('plans the claim and its XP under stable ids', () => {
     const { entries } = claim()
@@ -174,10 +192,18 @@ describe('claiming', () => {
           baseXp: 10,
           multiplier: 1,
           awardedXp: 10,
+          rulesVersion: 1,
         },
       },
     ])
     assert.equal(claim([], 'w-merge').entries[0].id, 'quest:w-merge:2026-W49')
+  })
+
+  it('requires the rules version the award records', () => {
+    assert.throws(
+      () => planQuestClaim({ quests: pool, activities, today: '2026-12-05', questId: 'd-commit' }),
+      RangeError,
+    )
   })
 
   it('refuses a second claim and grants nothing', () => {
