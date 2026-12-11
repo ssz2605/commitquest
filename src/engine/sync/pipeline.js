@@ -149,7 +149,10 @@ function issueKey(p) {
  */
 export function planEntries(activities, journal, { rules = defaultRules, resolveBattle, includePrivate = false } = {}) {
   const known = new Set(journal.map((e) => e.id))
-  const fresh = activities.filter((a) => !known.has(a.id))
+  // The privacy opt-in is enforced here too, not only by the client: without it, a private activity is neither
+  // stored nor shown to the resolver, whoever calls the planner.
+  const allowed = activities.filter((a) => includePrivate || !a.payload.repository?.private)
+  const fresh = allowed.filter((a) => !known.has(a.id))
   const history = historyFrom(journal, fresh)
   /** @type {{ type: string, id: string, payload: Record<string, any> }[]} */
   const entries = []
@@ -189,26 +192,25 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
   for (const e of journal) {
     if (e.type !== 'activity') continue
     const recorded = /** @type {any} */ (e)
-    let activity = recorded
-    // A newer copy may add the PR node id, but a sparse one must not hide it.
-    if (recorded.payload.kind === 'pr_merged' && !recorded.payload.details?.prNodeId) {
-      const learned = batchCopy.get(e.id)?.payload.details?.prNodeId
-      const nodeId = identities.get(e.id) ?? learned
-      if (learned && !identities.has(e.id)) {
-        const id = `pr-id:${e.id}`
-        if (!known.has(id)) entries.push({ type: 'pr_identity', id, payload: { activityId: e.id, prNodeId: learned } })
-        known.add(id)
-      }
-      if (nodeId) {
-        activity = {
-          ...recorded,
-          payload: { ...recorded.payload, details: { ...recorded.payload.details, prNodeId: nodeId } },
-        }
-      }
-    }
+    if (recorded.payload.kind !== 'pr_merged') continue
+    const copy = /** @type {any} */ (batchCopy.get(e.id))
     // The run's privacy choice applies to recorded history too: no private merge reaches the resolver without it.
-    if (activity.payload.repository?.private && !includePrivate) continue
-    planBattle(activity)
+    const isPrivate = recorded.payload.repository?.private || copy?.payload.repository?.private
+    if (isPrivate && !includePrivate) continue
+    // The newest copy carries the newest details (lines changed, for example), but a sparse copy must not hide a
+    // PR node id that is already known, from the record or from an earlier pr_identity.
+    const learned = copy?.payload.details?.prNodeId
+    const nodeId = recorded.payload.details?.prNodeId ?? identities.get(e.id) ?? learned
+    if (learned && !recorded.payload.details?.prNodeId && !identities.has(e.id)) {
+      const id = `pr-id:${e.id}`
+      if (!known.has(id)) entries.push({ type: 'pr_identity', id, payload: { activityId: e.id, prNodeId: learned } })
+      known.add(id)
+    }
+    const base = copy ?? recorded
+    planBattle({
+      ...base,
+      payload: { ...base.payload, details: { ...base.payload.details, prNodeId: nodeId ?? null } },
+    })
   }
   for (const activity of fresh) {
     entries.push({ type: 'activity', id: activity.id, payload: activity.payload })
@@ -240,7 +242,7 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
   }
   const corrections = planCorrections(journal, fresh, rules, known)
   entries.push(...corrections)
-  return { entries, fresh, awards, battles, corrections, duplicates: activities.length - fresh.length }
+  return { entries, fresh, awards, battles, corrections, duplicates: allowed.length - fresh.length }
 }
 
 /**

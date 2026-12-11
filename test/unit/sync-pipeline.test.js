@@ -381,6 +381,23 @@ describe('runSync', () => {
     assert.equal(store.journal.filter((e) => e.type === 'xp_award').length, xpEntries)
   })
 
+  it('gives the resolver the newest details of a recorded merge, keeping its known node id', async () => {
+    const store = memoryStore()
+    await sync([prMerged(17, '2026-12-06T10:00:00Z', { id: 91 })], store)
+    const resolveBattle = (a) => (a.payload.details.linesAdded == null ? null : { outcome: 'win', seed: 1 })
+    const enriched = ev(
+      'PullRequestEvent',
+      { action: 'closed', number: 17, title: 'PR 17', merged: true, additions: 1000 },
+      '2026-12-06T10:00:00Z',
+      { id: 91 },
+    )
+    const result = await sync([enriched], store, { resolveBattle })
+    assert.deepEqual(
+      result.battles.map((b) => b.id),
+      ['battle:PR_17'],
+    )
+  })
+
   it('a sparse copy of a recorded merge does not hide its PR node id', async () => {
     const store = memoryStore()
     const full = prMerged(15, '2026-12-06T10:00:00Z', { id: 71 })
@@ -610,5 +627,25 @@ describe('runSync', () => {
     const second = planEntries(activities, journal)
     assert.equal(second.entries.length, 0)
     assert.equal(second.duplicates, 1)
+  })
+})
+
+describe('planEntries privacy', () => {
+  it('neither plans nor resolves a private activity without the opt-in', () => {
+    const [activity] = normalizeEvents([{ ...prMerged(18, '2026-12-06T10:00:00Z'), visibility: 'private' }], {
+      username: USER,
+    }).activities
+    assert.ok(activity, 'normalize keeps it; the planner must still refuse it')
+    let calls = 0
+    const resolveBattle = () => {
+      calls += 1
+      return { outcome: 'win', seed: 1 }
+    }
+    const plan = planEntries([activity], [], { resolveBattle })
+    assert.deepEqual(plan.entries, [])
+    assert.equal(calls, 0)
+    const optedIn = planEntries([activity], [], { resolveBattle, includePrivate: true })
+    assert.ok(optedIn.entries.some((e) => e.type === 'activity'))
+    assert.equal(calls, 1)
   })
 })
