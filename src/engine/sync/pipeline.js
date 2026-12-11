@@ -187,11 +187,18 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
   // entry an earlier copy left. That entry is written whether or not the battle settles now, so a later sync that
   // fetches nothing (a 304, or an empty batch) can still plan it.
   const batchCopy = new Map(activities.map((a) => [a.id, a]))
-  /** @type {Map<string, { prNodeId: string, private?: boolean }>} */
+  // Every identity record for a merge combines: any gives the node id, and any private one makes it private for
+  // good (`pr-id:<activity>:private` records a private copy seen after the node id was already known).
+  /** @type {Map<string, { prNodeId: string, private: boolean }>} */
   const identities = new Map()
   for (const e of journal) {
     const p = /** @type {any} */ (e).payload
-    if (e.type === 'pr_identity' && typeof p?.prNodeId === 'string') identities.set(p.activityId, p)
+    if (e.type !== 'pr_identity' || typeof p?.prNodeId !== 'string') continue
+    const seen = identities.get(p.activityId)
+    identities.set(p.activityId, {
+      prNodeId: seen?.prNodeId ?? p.prNodeId,
+      private: Boolean(seen?.private || p.private),
+    })
   }
   for (const e of journal) {
     if (e.type !== 'activity') continue
@@ -207,11 +214,18 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
     // PR node id that is already known, from the record or from an earlier pr_identity.
     const learned = copy?.payload.details?.prNodeId
     const nodeId = recorded.payload.details?.prNodeId ?? identity?.prNodeId ?? learned
-    if (learned && !recorded.payload.details?.prNodeId && !identity) {
-      const id = `pr-id:${e.id}`
-      const payload = { activityId: e.id, prNodeId: learned, private: Boolean(copy.payload.repository?.private) }
-      if (!known.has(id)) entries.push({ type: 'pr_identity', id, payload })
+    const copyPrivate = Boolean(copy?.payload.repository?.private)
+    /** @param {string} id @param {boolean} priv */
+    const remember = (id, priv) => {
+      if (!known.has(id))
+        entries.push({ type: 'pr_identity', id, payload: { activityId: e.id, prNodeId: nodeId, private: priv } })
       known.add(id)
+    }
+    if (learned && !recorded.payload.details?.prNodeId && !identity) remember(`pr-id:${e.id}`, copyPrivate)
+    // A private copy of a merge recorded as public is remembered even when the node id was already known, so a
+    // later public-only run (an empty batch or a 304) can't fall back to the old public label.
+    else if (copyPrivate && nodeId && !recorded.payload.repository?.private && !identity?.private) {
+      remember(`pr-id:${e.id}:private`, true)
     }
     // Details merge field by field: a newer copy adds what it knows, and a sparse one (nulls) hides nothing.
     const details = { ...recorded.payload.details }

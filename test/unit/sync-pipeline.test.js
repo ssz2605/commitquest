@@ -743,6 +743,26 @@ describe('private history in a public-only run', () => {
     assert.deepEqual(seen, [true], 'an opted-in retry from the saved identity keeps the private label')
   })
 
+  it('remembers a private copy of a merge already known by node id', async () => {
+    const store = memoryStore()
+    await sync([prMerged(24, '2026-12-06T10:00:00Z', { id: 210 })], store)
+    const privateCopy = { ...prMerged(24, '2026-12-06T10:00:00Z', { id: 210 }), visibility: 'private' }
+    await sync([privateCopy], store, { includePrivate: true, resolveBattle: () => null })
+    assert.deepEqual(
+      store.journal.filter((e) => e.type === 'pr_identity').map((e) => [e.id, e.payload.private]),
+      [['pr-id:act:rest:PullRequestEvent:210:private', true]],
+    )
+    let calls = 0
+    const resolveBattle = () => {
+      calls += 1
+      return { outcome: 'win', seed: 1 }
+    }
+    await runSync({ client: fakeClient([], { notModified: true }), store, username: USER, clock, resolveBattle })
+    assert.equal(calls, 0, 'a public-only 304 run does not settle it')
+    const optedIn = await sync([], store, { includePrivate: true, resolveBattle })
+    assert.equal(optedIn.battles.length, 1)
+  })
+
   it('does not count a refused private activity as a duplicate', async () => {
     const store = memoryStore()
     const privatePush = { ...push(1, '2026-12-06T10:00:00Z', { id: 206 }), visibility: 'private' }
