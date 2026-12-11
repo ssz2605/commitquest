@@ -79,8 +79,9 @@ function historyFrom(journal, batch) {
  * lengthen. Awards stay untouched; each correction adds the missing XP.
  * @param {JournalEntry[]} journal @param {NormalizedActivity[]} fresh
  * @param {import('./rules.js').AwardRules} rules @param {Set<string>} known
+ * @param {boolean} includePrivate @param {Set<string>} privateIds  activities known to be private
  */
-function planCorrections(journal, fresh, rules, known, includePrivate) {
+function planCorrections(journal, fresh, rules, known, includePrivate, privateIds) {
   // With the opt-in, corrections a public-only run had to skip catch up even when nothing new arrives.
   if (!fresh.length && !includePrivate) return []
   const history = historyFrom(journal, fresh)
@@ -107,7 +108,8 @@ function planCorrections(journal, fresh, rules, known, includePrivate) {
     if (!activity || !now) continue
     // A run without the opt-in still counts private days toward the streak (history above), but never hands a
     // private activity to the rules or corrects its award.
-    if (/** @type {any} */ (activity).repository?.private && !includePrivate) continue
+    const isPrivate = /** @type {any} */ (activity).repository?.private || privateIds.has(e.payload.activityId)
+    if (isPrivate && !includePrivate) continue
     const next = rules.award(/** @type {any} */ (activity), history)
     if (!next || next.multiplier === now.multiplier) continue
     // Awards are immutable history: only a streak change under the same rules is corrected, never a rule change.
@@ -209,17 +211,24 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
     const identity = identities.get(e.id)
     // A node id learned from a private copy stays private, even if the merge was first recorded as public.
     const isPrivate = recorded.payload.repository?.private || copy?.payload.repository?.private || identity?.private
-    if (isPrivate && !includePrivate) continue
     // The newest copy carries the newest details (lines changed, for example), but a sparse copy must not hide a
     // PR node id that is already known, from the record or from an earlier pr_identity.
     const learned = copy?.payload.details?.prNodeId
-    const nodeId = recorded.payload.details?.prNodeId ?? identity?.prNodeId ?? learned
+    const knownNodeId = recorded.payload.details?.prNodeId ?? identity?.prNodeId
+    const nodeId = knownNodeId ?? learned
     const copyPrivate = Boolean(copy?.payload.repository?.private)
-    /** @param {string} id @param {boolean} priv */
-    const remember = (id, priv) => {
+    /** @param {string} id @param {boolean} priv @param {string} prNodeId */
+    const remember = (id, priv, prNodeId = nodeId) => {
       if (!known.has(id))
-        entries.push({ type: 'pr_identity', id, payload: { activityId: e.id, prNodeId: nodeId, private: priv } })
+        entries.push({ type: 'pr_identity', id, payload: { activityId: e.id, prNodeId, private: priv } })
       known.add(id)
+    }
+    if (isPrivate && !includePrivate) {
+      // Refused this run, and kept refused: the marker holds only ids already known, nothing from the private copy.
+      if (copyPrivate && knownNodeId && !recorded.payload.repository?.private && !identity?.private) {
+        remember(`pr-id:${e.id}:private`, true, knownNodeId)
+      }
+      continue
     }
     if (learned && !recorded.payload.details?.prNodeId && !identity) remember(`pr-id:${e.id}`, copyPrivate)
     // A private copy of a merge recorded as public is remembered even when the node id was already known, so a
@@ -265,7 +274,12 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
     }
     planBattle(activity)
   }
-  const corrections = planCorrections(journal, fresh, rules, known, includePrivate)
+  // A merge marked private by an identity record, or by a private copy in this batch, is private for corrections too.
+  const privateIds = new Set([
+    ...[...identities].filter(([, v]) => v.private).map(([id]) => id),
+    ...activities.filter((a) => a.payload.repository?.private).map((a) => a.id),
+  ])
+  const corrections = planCorrections(journal, fresh, rules, known, includePrivate, privateIds)
   entries.push(...corrections)
   return {
     entries,
