@@ -1,0 +1,45 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Quest",
+  "description": "A task that can be completed through GitHub activity",
+  "type": "object",
+  "required": ["name", "description"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "maxLength": 80,
+      "description": "Stable content identifier (defaults to the filename)"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "xp_reward": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000
+    },
+    "prerequisites": {
+      "type": "array",
+      "description": "Quest IDs or legacy quest names that must be completed first",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "period": {
+      "type": "string",
+      "enum": ["daily", "weekly", "monthly"],
+      "description": "Optional future rotation cadence; omitted quests remain unrotated"
+    }
+  }
+}

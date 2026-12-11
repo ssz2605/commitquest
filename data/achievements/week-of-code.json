@@ -1,0 +1,8 @@
+{
+  "id": "week-of-code",
+  "name": "Week of Code",
+  "description": "A full week of commits turned a streak into a habit.",
+  "trigger": { "event": "streak_days", "count": 7 },
+  "xp_reward": 100,
+  "item_reward": "lockfile-buckler"
+}

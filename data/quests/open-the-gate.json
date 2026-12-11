@@ -1,0 +1,7 @@
+{
+  "id": "open-the-gate",
+  "name": "Open the Gate",
+  "description": "Open a pull request so collaborators can inspect your work.",
+  "xp_reward": 30,
+  "prerequisites": ["leave-a-trail"]
+}

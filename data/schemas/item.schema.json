@@ -6,6 +6,12 @@
   "required": ["name", "description", "rarity", "stat_bonus"],
   "additionalProperties": false,
   "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "maxLength": 80,
+      "description": "Stable content identifier (defaults to the filename)"
+    },
     "name": {
       "type": "string",
       "description": "The item's display name",

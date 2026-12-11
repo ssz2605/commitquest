@@ -135,8 +135,8 @@ How it gets built is up to whoever picks it up.
 
 ## The world
 
-Every monster, item, achievement, and character class lives in `data/`
-as a JSON file:
+Every monster, item, achievement, character class, and quest lives in
+`data/` as a JSON file:
 
 ```
   data/
@@ -148,11 +148,27 @@ as a JSON file:
   │   └── first-blood.json
   ├── classes/            What your code says about you
   │   └── backend-mage.json
-  └── schemas/            The law. Every file must obey these.
+  ├── quests/             Tasks and optional rotating challenges
+  │   └── branch-warmup.json
+  └── schemas/            Draft-07 schemas for each content type
 ```
 
-The schemas define what fields each entity needs. The validator
-(`npm test`) enforces them. CI runs the validator on every PR.
+The Ajv-based content loader enforces schemas, IDs, and cross-references.
+`npm test` also checks the launch minimums: 10 monsters, 10 items,
+10 achievements, 4 classes, and 12 quests. CI runs the validator on every PR.
+
+Content IDs are optional for backwards compatibility. If omitted, an ID is
+derived from the JSON filename (for example, `null-pointer-phantom.json`
+becomes `null-pointer-phantom`). Explicit IDs must be lowercase kebab-case
+and unique across the catalog. References by legacy display name remain
+supported; new content can reference IDs. Classes may also identify known file
+patterns through `pattern_ids`.
+Renaming a file changes its generated ID unless the content has an explicit
+`id`.
+
+Quests live in `data/quests/`. Their optional `prerequisites` can use quest
+IDs or legacy names, and the optional `period` (`daily`, `weekly`, or
+`monthly`) supports future rotation without changing existing quest data.
 
 ## Setting up
 
@@ -167,19 +183,19 @@ git clone https://github.com/<your-username>/commitquest.git
 cd commitquest
 ```
 
-### Step 3: Make sure you have Node.js 18+
+### Step 3: Make sure you have Node.js 22+
 
 ```bash
 node --version
 ```
 
-If that says `v18` or higher, skip ahead. Otherwise install it:
+If that says `v22` or higher, skip ahead. Otherwise install it:
 
 ```bash
 # Using nvm (recommended)
 curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
-nvm install 18
-nvm use 18
+nvm install 22
+nvm use 22
 ```
 
 Or download it from [nodejs.org](https://nodejs.org).
@@ -191,8 +207,17 @@ npm install
 npm test
 ```
 
-All four data files should pass. If one fails, read the error, check
-the schema, fix the file.
+The test command runs loader tests and validates the full content directory.
+Errors include the filename, content type, content ID when available, and JSON
+property path.
+
+Working on code? These are the checks CI runs:
+
+```bash
+npm run lint        # ESLint, including engine/CLI boundary rules
+npm run typecheck   # tsc --noEmit over JSDoc types (checkJs)
+npm test            # unit and loader tests, then content validation
+```
 
 ### Step 5: Connect to upstream
 

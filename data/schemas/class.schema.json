@@ -6,6 +6,12 @@
   "required": ["name", "description", "primary_stat", "stat_bonus", "file_patterns"],
   "additionalProperties": false,
   "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "maxLength": 80,
+      "description": "Stable content identifier (defaults to the filename)"
+    },
     "name": {
       "type": "string",
       "description": "The class display name",
@@ -38,9 +44,19 @@
       "type": "array",
       "description": "File extensions or paths that indicate this class",
       "items": {
-        "type": "string"
+        "type": "string",
+        "minLength": 1
       },
       "minItems": 1
+    },
+    "pattern_ids": {
+      "type": "array",
+      "description": "Optional stable IDs for patterns in the built-in pattern catalog",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+      },
+      "uniqueItems": true
     },
     "passive": {
       "type": "string",
