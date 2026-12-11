@@ -17,10 +17,11 @@
  *   holder check, right before it writes, that it still owns the lock.
  */
 import { randomUUID } from 'node:crypto';
-import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { CommitQuestError } from '../../shared/errors.js';
+import { writeAll } from './fsx.js';
 
 export const LOCK_FILE = '.lock';
 export const RECOVER_FILE = '.lock.recover';
@@ -155,9 +156,19 @@ export function acquireLock(
       throw locked({ pid: state.info.pid ?? null, since: state.info.createdAt ?? null });
     }
     try {
-      writeSync(fd, body);
-    } finally {
+      // writeSync may write part of the body; a partial owner record would make the lock unusable to everyone.
+      writeAll(fd, body);
+    } catch (err) {
       closeSync(fd);
+      fd = undefined;
+      try {
+        unlinkSync(path); // ours: we created it with 'wx' a moment ago
+      } catch {
+        /* already gone */
+      }
+      throw err;
+    } finally {
+      if (fd !== undefined) closeSync(fd);
     }
     const release = () => {
       if (!owned()) return;

@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { openStore, derivedView, foldEntries, emptyState } from '../../src/engine/store/index.js';
 import { acquireLock, LOCK_FILE } from '../../src/engine/store/lock.js';
 import { runMigrations } from '../../src/engine/store/migrations.js';
-import { copyFileAtomic, writeAll } from '../../src/engine/store/fsx.js';
+import { copyFileAtomic, writeAll, writeFileAtomic } from '../../src/engine/store/fsx.js';
 import { quarantine } from '../../src/engine/store/snapshot.js';
 
 let dir;
@@ -121,9 +121,10 @@ describe('store: journal and snapshot', () => {
 
   it('rejects malformed entries', async () => {
     const store = openStore({ dataDir: dir });
-    await assert.rejects(store.write([{ type: 'nope', id: 'x', payload: {} }]), TypeError);
-    await assert.rejects(store.write([{ type: 'activity', id: 'award:wrong-prefix', payload: {} }]), TypeError);
-    await assert.rejects(store.write(pushEvent(1), { secrets: 'no' }), TypeError);
+    const conflict = (e) => e.code === 'CQ_STATE_CONFLICT' && Boolean(e.hint);
+    await assert.rejects(store.write([{ type: 'nope', id: 'x', payload: {} }]), conflict);
+    await assert.rejects(store.write([{ type: 'activity', id: 'award:wrong-prefix', payload: {} }]), conflict);
+    await assert.rejects(store.write(pushEvent(1), { secrets: 'no' }), conflict);
   });
 
   it('rebuild from the journal equals the snapshot', async () => {
@@ -441,6 +442,8 @@ describe('store: review fixes', () => {
         mock.method(fs, 'writeSync', (f, buf, off, len) => real(f, buf, off, Math.min(len, 3)));
         syncBuiltinESMExports();
         writeAll(fd, 'hello journal');
+        mock.restoreAll(); // one mock at a time, so nothing outlives this test
+        syncBuiltinESMExports();
         mock.method(fs, 'writeSync', () => 0);
         syncBuiltinESMExports();
         assert.throws(() => writeAll(fd, 'x'), /short write/);
@@ -485,6 +488,139 @@ describe('store: review fixes', () => {
       const { state, recovery } = openStore({ dataDir: dir, clock: clock() }).load();
       assert.equal(recovery.replayed, 2);
       assert.equal(state.xp.total, 20);
+    });
+  });
+
+  describe('second review', () => {
+    const conflict = (e) => e.code === 'CQ_STATE_CONFLICT' && Boolean(e.hint);
+
+    it('journals set with its facts, so a crash after the append keeps the new streak', async () => {
+      const clock = fixedClock();
+      const crashing = openStore({
+        dataDir: dir,
+        clock,
+        hooks: {
+          afterAppend: () => {
+            throw new Error('killed');
+          },
+        },
+      });
+      await assert.rejects(crashing.write(pushEvent(1), { streak: { currentDays: 4 } }), /killed/);
+      const { state } = openStore({ dataDir: dir, clock }).load();
+      assert.deepEqual(state.streak, { currentDays: 4 });
+      assert.equal(state.xp.total, 10);
+    });
+
+    it('refuses a set that JSON would change, before anything is written', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() });
+      await assert.rejects(store.write(pushEvent(1), { character: { id: 1n } }), conflict);
+      await assert.rejects(store.write(pushEvent(1), { character: { when: new Date(0) } }), conflict);
+      assert.equal(existsSync(journalFile()), false);
+    });
+
+    it('refuses XP and quantities that would leave the safe integer range', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() });
+      await store.write(pushEvent(1, Number.MAX_SAFE_INTEGER - 10));
+      await assert.rejects(store.write(pushEvent(2, 20)), conflict);
+      const grant = (id) => ({ type: 'item_grant', id, payload: { itemId: 'gem', quantity: Number.MAX_SAFE_INTEGER } });
+      await store.write([grant('item:a')]);
+      await assert.rejects(store.write([grant('item:b')]), conflict);
+      assert.equal(store.load().state.xp.total, Number.MAX_SAFE_INTEGER - 10);
+    });
+
+    it('applies the xp_correction entries sync writes', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() });
+      await store.write([
+        ...pushEvent(1),
+        {
+          type: 'xp_correction',
+          id: 'award-adj:award:act:rest:1:commit:1.1',
+          payload: { awardId: 'award:act:rest:1:commit', activityId: 'act:rest:1', awardedXp: 1 },
+        },
+      ]);
+      assert.equal(store.load().state.xp.total, 11);
+    });
+
+    it('keeps a retried equip from undoing a later unequip', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() });
+      await store.write([{ type: 'item_grant', id: 'item:g', payload: { itemId: 'prism' } }]);
+      const equip = { type: 'item_equip', id: 'equip:op-a', payload: { slot: 'weapon', itemId: 'prism' } };
+      await store.write([equip]);
+      await store.write([{ type: 'item_unequip', id: 'equip:op-b', payload: { slot: 'weapon' } }]);
+      const retry = await store.write([equip]);
+      assert.deepEqual(retry.skipped, ['equip:op-a']);
+      assert.equal(store.load().state.inventory.equipped.weapon, null);
+      await assert.rejects(store.write([{ ...equip, id: 'equip:7' }]), conflict, 'seq-shaped ids are reserved');
+    });
+
+    it('checks the activity reference on the record as written', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() });
+      await store.write(pushEvent(1));
+      const sneaky = {
+        activityId: 'act:rest:1',
+        awardedXp: 5,
+        toJSON: () => ({ activityId: 'act:missing', awardedXp: 5 }),
+      };
+      await assert.rejects(store.write([{ type: 'xp_award', id: 'award:x', payload: sneaky }]), conflict);
+    });
+
+    it('rejects timestamps without an offset and sequence numbers past the safe range', () => {
+      const entry = (extra) =>
+        JSON.stringify({ seq: 1, id: 'act:1', type: 'activity', at: '2026-12-07T09:00:00Z', schemaVersion: 1, payload: {}, ...extra });
+      writeFileSync(journalFile(), entry({ at: '2026-12-07T09:00:00' }) + '\n');
+      assert.throws(() => openStore({ dataDir: dir }).load(), (e) => e.code === 'CQ_DATA_CORRUPT');
+      writeFileSync(journalFile(), entry({ seq: 2 ** 53 }) + '\n');
+      assert.throws(() => openStore({ dataDir: dir }).load(), (e) => e.code === 'CQ_DATA_CORRUPT');
+    });
+
+    it('counts a dropped tail in bytes, even when it ends inside a multibyte character', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() });
+      await store.write(pushEvent(1));
+      appendFileSync(journalFile(), Buffer.from([0xc3]));
+      const { recovery } = openStore({ dataDir: dir, clock: clock() }).load({ repair: true });
+      assert.equal(recovery.truncatedBytes, 1);
+      assert.equal(readFileSync(journalFile()).at(-1), 0x0a);
+    });
+
+    it('rejects a group header inside another group', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() });
+      await store.write(pushEvent(1));
+      await store.write(pushEvent(2));
+      const lines = readFileSync(journalFile(), 'utf8').trimEnd().split('\n');
+      lines[0] = lines[0].replace('"batch":2', '"batch":3');
+      writeFileSync(journalFile(), lines.slice(0, 3).join('\n') + '\n');
+      rmSync(join(dir, 'state.json'));
+      rmSync(join(dir, 'state.json.bak'), { force: true });
+      assert.throws(() => openStore({ dataDir: dir }).load(), (e) => e.code === 'CQ_DATA_CORRUPT');
+    });
+
+    it('removes the temp file when staging a snapshot fails', () => {
+      const target = join(dir, 'x.json');
+      mock.method(fs, 'fsyncSync', () => {
+        throw new Error('disk gone');
+      });
+      syncBuiltinESMExports();
+      try {
+        assert.throws(() => writeFileAtomic(target, '{}'), /disk gone/);
+      } finally {
+        mock.restoreAll();
+        syncBuiltinESMExports();
+      }
+      assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith('x.json')), []);
+    });
+
+    it('removes a lock it created when writing the owner record fails', () => {
+      mock.method(fs, 'writeSync', () => {
+        throw Object.assign(new Error('EFBIG'), { code: 'EFBIG' });
+      });
+      syncBuiltinESMExports();
+      try {
+        assert.throws(() => acquireLock(dir), /EFBIG/);
+      } finally {
+        mock.restoreAll();
+        syncBuiltinESMExports();
+      }
+      assert.equal(existsSync(join(dir, LOCK_FILE)), false);
     });
   });
 
@@ -548,7 +684,7 @@ describe('store: review fixes', () => {
         { type: 'activity', id: 'act:2', payload: [] },
         { type: 'activity', id: 'act:3', payload: { n: 1n } },
       ];
-      for (const entry of bad) await assert.rejects(store.write([...pushEvent(2), entry]), TypeError);
+      for (const entry of bad) await assert.rejects(store.write([...pushEvent(2), entry]), (e) => e.code === 'CQ_STATE_CONFLICT' && Boolean(e.hint));
       assert.equal(journalText(), before);
       assert.equal(store.load().state.xp.total, 10);
     });

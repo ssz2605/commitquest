@@ -5,13 +5,16 @@
  *
  * This module owns only the journal-derived parts of the state: XP total,
  * inventory, achievements, quest claims, buffs, battles and counters.
- * `character`, `streak` and `coverage` are carried through untouched; their
- * rules belong to the domain issues (#31, #32).
+ * `character`, `streak` and `coverage` are computed by the domain (#31, #32)
+ * and arrive as `state_set` entries, written in the same group as the facts
+ * they go with, so replay restores them too.
  */
 import { CommitQuestError } from '../../shared/errors.js';
 
 export const STATE_SCHEMA_VERSION = 1;
 export const RECENT_BATTLES = 200;
+/** The parts of the state a write may replace as a whole (`set`), journaled as `state_set`. */
+export const SETTABLE = Object.freeze(['character', 'streak', 'coverage']);
 const SLOTS = ['weapon', 'offhand', 'head', 'body', 'trinket'];
 
 /** @typedef {import('./journal.js').JournalEntry} JournalEntry */
@@ -58,10 +61,15 @@ export function applyEntry(state, entry) {
       state.counters.activityEvents += 1;
       break;
     case 'xp_award':
-      if (!Number.isInteger(p.awardedXp)) throw invalid(entry, 'awardedXp must be an integer');
-      state.xp.total += p.awardedXp;
-      state.counters.xpAwards += 1;
+    case 'xp_correction': {
+      // Safe integers only: past 2^53 sums silently lose precision or become Infinity, which JSON stores as null.
+      if (!Number.isSafeInteger(p.awardedXp)) throw invalid(entry, 'awardedXp must be a safe integer');
+      const total = state.xp.total + p.awardedXp;
+      if (!Number.isSafeInteger(total) || total < 0) throw invalid(entry, `XP total ${total} is out of range`);
+      state.xp.total = total;
+      if (entry.type === 'xp_award') state.counters.xpAwards += 1;
       break;
+    }
     case 'battle':
       if (p.outcome !== 'win' && p.outcome !== 'loss') throw invalid(entry, 'outcome must be win or loss');
       state.battles.recent.push(p);
@@ -77,8 +85,10 @@ export function applyEntry(state, entry) {
     case 'item_grant': {
       if (typeof p.itemId !== 'string') throw invalid(entry, 'itemId is required');
       const quantity = p.quantity ?? 1;
-      if (!Number.isInteger(quantity) || quantity < 1) throw invalid(entry, 'quantity must be a positive integer');
+      if (!Number.isSafeInteger(quantity) || quantity < 1) throw invalid(entry, 'quantity must be a positive integer');
       const owned = state.inventory.items.find((i) => i.itemId === p.itemId);
+      if (owned && !Number.isSafeInteger(owned.quantity + quantity))
+        throw invalid(entry, `quantity of ${p.itemId} is out of range`);
       if (owned) owned.quantity += quantity;
       else state.inventory.items.push({ itemId: p.itemId, quantity, acquiredAt: entry.at, source: p.source ?? null });
       break;
@@ -106,6 +116,16 @@ export function applyEntry(state, entry) {
       if (typeof p.id !== 'string') throw invalid(entry, 'buff id is required');
       state.buffs = state.buffs.filter((b) => b.id !== p.id);
       break;
+    case 'state_set': {
+      const values = p.values;
+      if (typeof values !== 'object' || values === null || Array.isArray(values))
+        throw invalid(entry, 'values must be an object');
+      for (const key of Object.keys(values)) {
+        if (!SETTABLE.includes(key)) throw invalid(entry, `cannot set ${key}`);
+      }
+      Object.assign(state, structuredClone(values));
+      break;
+    }
     case 'adjustment': // audit record; the XP itself is an xp_award with entryType "adjustment"
     case 'snapshot':
       break;

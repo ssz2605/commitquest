@@ -22,9 +22,10 @@
  * transaction that outlived its lock writes nothing.
  */
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { dirname, join } from 'node:path';
 import { CommitQuestError } from '../../shared/errors.js';
-import { STATE_SCHEMA_VERSION, emptyState, foldEntries } from './fold.js';
+import { SETTABLE, STATE_SCHEMA_VERSION, emptyState, foldEntries } from './fold.js';
 import { syncDir } from './fsx.js';
 import { createJournal } from './journal.js';
 import { acquireLock } from './lock.js';
@@ -35,7 +36,6 @@ import { STATE_FILE, quarantine, readSnapshots, replayProblem, writeSnapshot } f
 export { emptyState, foldEntries, derivedView } from './fold.js';
 export { STALE_LOCK_MS } from './lock.js';
 
-const SETTABLE = new Set(['character', 'streak', 'coverage']);
 
 /**
  * @typedef {import('./fold.js').StoreState} StoreState
@@ -156,9 +156,26 @@ export function openStore({
       const { state, recovery } = load({ repair: true });
       const plan = (await fn(state ? structuredClone(state) : null)) ?? {};
       const set = plan.set ?? {};
-      for (const key of Object.keys(set)) if (!SETTABLE.has(key)) throw new TypeError(`store: cannot set "${key}"`);
+      const refuse = (/** @type {string} */ message) =>
+        new CommitQuestError('CQ_STATE_CONFLICT', `Refusing an invalid write: ${message}`, {
+          hint: 'Nothing was saved. This is a bug in the caller; please report it.',
+        });
+      if (typeof set !== 'object' || set === null || Array.isArray(set)) throw refuse('set must be an object.');
+      for (const key of Object.keys(set)) if (!SETTABLE.includes(key)) throw refuse(`cannot set "${key}".`);
+      // `set` is journaled and snapshotted as JSON, so it must survive JSON unchanged, checked before any write.
+      let json;
+      try {
+        json = JSON.parse(JSON.stringify(set));
+      } catch (err) {
+        throw refuse(`set cannot be written as JSON: ${/** @type {Error} */ (err).message}`);
+      }
+      if (!isDeepStrictEqual(json, set)) throw refuse('set does not survive JSON unchanged.');
 
-      const { entries: appended, skipped } = journal.prepare(plan.entries ?? []);
+      // A `set` is journaled with the facts it goes with, in the same group, so a crash after the append
+      // replays it too instead of keeping the old character, streak or coverage.
+      const planned = [...(plan.entries ?? [])];
+      if (Object.keys(set).length) planned.push({ type: 'state_set', payload: { values: json } });
+      const { entries: appended, skipped } = journal.prepare(planned);
       let next;
       try {
         next = foldEntries(appended, state ?? freshState()); // validate before anything reaches disk
@@ -168,6 +185,7 @@ export function openStore({
           'CQ_STATE_CONFLICT',
           `Refusing an invalid write: ${/** @type {Error} */ (err).message}`,
           {
+            hint: 'Nothing was saved. This is a bug in the caller; please report it.',
             details: /** @type {any} */ (err).details,
           },
         );
@@ -177,7 +195,6 @@ export function openStore({
       hooks.afterAppend?.();
 
       const now = clock.now().toISOString();
-      Object.assign(next, structuredClone(set));
       next.meta.createdAt ??= now;
       next.meta.updatedAt = now;
 

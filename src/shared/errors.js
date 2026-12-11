@@ -68,12 +68,14 @@ export class CommitQuestError extends Error {
 }
 
 /**
- * Duck-typed so errors survive module duplication / realm boundaries.
+ * Duck-typed so errors survive module duplication / realm boundaries. A copy from another module must still
+ * carry what callers read: a known code, its exit code and a message.
  * @param {unknown} value
  * @returns {value is CommitQuestError}
  */
 export function isCommitQuestError(value) {
   if (value instanceof CommitQuestError) return true;
   if (typeof value !== 'object' || value === null) return false;
-  return isErrorCode(/** @type {{ code?: unknown }} */ (value).code);
+  const v = /** @type {{ code?: unknown, exitCode?: unknown, message?: unknown }} */ (value);
+  return isErrorCode(v.code) && v.exitCode === EXIT_CODES[v.code] && typeof v.message === 'string';
 }

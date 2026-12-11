@@ -75,14 +75,14 @@ export function syncDir(dir) {
  */
 export function writeFileAtomic(file, data, { beforeRename } = {}) {
   const temp = `${file}.tmp-${process.pid}`;
-  const fd = openSync(temp, 'w');
   try {
-    writeAll(fd, data);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  try {
+    const fd = openSync(temp, 'w');
+    try {
+      writeAll(fd, data);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     beforeRename?.();
     renameWithRetry(temp, file);
   } catch (err) {

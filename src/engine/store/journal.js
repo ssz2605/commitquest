@@ -6,7 +6,9 @@
  * - Entries are folded by `seq`, never by timestamp.
  * - Every entry has a stable namespaced `id`; appending an id that already
  *   exists is skipped, so retries and repeated syncs never duplicate data.
- *   Equip/unequip entries are state changes, not facts, and get `equip:<seq>`.
+ *   Equip/unequip entries are state changes, not facts: they keep the caller's
+ *   operation id when given (so a retried equip is skipped, not replayed over a
+ *   later change), and get `equip:<seq>` otherwise. `state_set` gets `set:<seq>`.
  * - One write is one group. When it holds more than one entry, the first
  *   carries `batch: <n>` (this entry and the next n-1 belong together). A group
  *   cut short at the end of the journal (a crash or a short write) is dropped
@@ -20,7 +22,7 @@
  * - An `xp_award` or `battle` that names an `activityId` must come after
  *   that activity (§3.6 write order).
  */
-import { existsSync, readdirSync, readFileSync, truncateSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, ftruncateSync, openSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CommitQuestError } from '../../shared/errors.js';
 import { appendDurable } from './fsx.js';
@@ -42,10 +44,16 @@ export const ENTRY_ID_PREFIX = Object.freeze({
   buff_expire: 'buff:',
   adjustment: 'adj:',
   snapshot: 'snap:',
+  xp_correction: 'award-adj:',
+  state_set: 'set:',
 });
 
-/** Types whose id is assigned from `seq` and never deduped. */
-const STATE_CHANGE_TYPES = new Set(['item_equip', 'item_unequip']);
+/** Types whose id may be assigned from `seq`: state changes, not facts. */
+const STATE_CHANGE_TYPES = new Set(['item_equip', 'item_unequip', 'state_set']);
+/** The shape of a seq-assigned id, which a caller's own operation id may not take. */
+const SEQ_ID = /^(equip|set):\d+$/;
+/** ISO 8601 with an explicit offset: a bare local time would mean different instants on different machines. */
+const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 
 /**
  * @typedef {{
@@ -62,22 +70,44 @@ const corrupt = (message, details) =>
     details,
   });
 
+/** @param {string} message @param {object} [details] */
+const badWrite = (message, details) =>
+  new CommitQuestError('CQ_STATE_CONFLICT', `Refusing an invalid write: ${message}`, {
+    hint: 'Nothing was saved. This is a bug in the caller; please report it.',
+    details,
+  });
+
 /** @param {unknown} e @returns {string|null} problem, or null when valid */
 export function envelopeProblem(e) {
   if (typeof e !== 'object' || e === null || Array.isArray(e)) return 'not an object';
   const x = /** @type {Record<string, any>} */ (e);
-  if (!Number.isInteger(x.seq) || x.seq < 1) return 'bad seq';
+  if (!Number.isSafeInteger(x.seq) || x.seq < 1) return 'bad seq';
   if (!Object.prototype.hasOwnProperty.call(ENTRY_ID_PREFIX, x.type)) return `unknown type ${String(x.type)}`;
   if (
     typeof x.id !== 'string' ||
     !x.id.startsWith(ENTRY_ID_PREFIX[/** @type {keyof typeof ENTRY_ID_PREFIX} */ (x.type)])
   )
     return 'bad id';
-  if (typeof x.at !== 'string' || Number.isNaN(Date.parse(x.at))) return 'bad at';
+  if (typeof x.at !== 'string' || !ISO_WITH_OFFSET.test(x.at) || Number.isNaN(Date.parse(x.at))) return 'bad at';
   if (!Number.isInteger(x.schemaVersion) || x.schemaVersion < 1) return 'bad schemaVersion';
   if (typeof x.payload !== 'object' || x.payload === null || Array.isArray(x.payload)) return 'bad payload';
   if (x.batch !== undefined && (!Number.isInteger(x.batch) || x.batch < 2)) return 'bad batch';
   return null;
+}
+
+/**
+ * Cut a file to `size` bytes and fsync it, so the repair is on disk before anything is appended elsewhere
+ * (a later write may go to a new month's file, whose fsync would not cover this one).
+ * @param {string} file @param {number} size
+ */
+function truncateDurable(file, size) {
+  const fd = openSync(file, 'r+');
+  try {
+    ftruncateSync(fd, size);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**
@@ -115,21 +145,24 @@ export function createJournal({ dir, clock = { now: () => new Date() } }) {
     const names = files();
     names.forEach((name, fileIndex) => {
       const file = join(dir, name);
-      const text = readFileSync(file, 'utf8');
+      // Lines are found in bytes: a write cut inside a multibyte character must not change the byte counts.
+      const bytes = readFileSync(file);
       const isLastFile = fileIndex === names.length - 1;
-      const endsClean = text.length === 0 || text.endsWith('\n');
-      const lines = text.split('\n');
-      const tail = lines.pop() ?? ''; // text after the last newline: '' when the file ends cleanly
-      if (isLastFile) newestSize = Buffer.byteLength(text);
-      if (!endsClean) {
+      const complete = bytes.lastIndexOf(0x0a) + 1; // bytes up to and including the last newline
+      if (isLastFile) newestSize = bytes.length;
+      if (complete < bytes.length) {
         if (!isLastFile)
           throw corrupt(`${name} ends with a partial line but is not the newest journal file.`, { file: name });
-        keep = Buffer.byteLength(text) - Buffer.byteLength(tail);
+        keep = complete;
       }
-      let offset = 0;
-      lines.forEach((line, i) => {
-        const lineStart = offset;
-        offset += Buffer.byteLength(line) + 1;
+      /** @type {{ line: string, start: number }[]} */
+      const lines = [];
+      for (let start = 0; start < complete; ) {
+        const end = bytes.indexOf(0x0a, start);
+        lines.push({ line: bytes.subarray(start, end).toString('utf8'), start });
+        start = end + 1;
+      }
+      lines.forEach(({ line, start: lineStart }, i) => {
         if (line.trim() === '') return;
         let entry;
         try {
@@ -162,6 +195,9 @@ export function createJournal({ dir, clock = { now: () => new Date() } }) {
       for (let k = 1; k < present; k += 1) {
         if (entries[i + k].seq !== entries[i].seq + k)
           throw corrupt(`The write group at seq ${entries[i].seq} is missing entries.`);
+        // Only a group's first entry carries `batch`; another header inside means a damaged size.
+        if (entries[i + k].batch !== undefined)
+          throw corrupt(`The write group at seq ${entries[i].seq} overlaps the one at seq ${entries[i + k].seq}.`);
       }
       if (i + size > entries.length) {
         const at = /** @type {{ name: string, offset: number }} */ (starts.get(entries[i]));
@@ -186,7 +222,7 @@ export function createJournal({ dir, clock = { now: () => new Date() } }) {
 
     // Everything kept has passed validation, so it is now safe to cut the dropped end off.
     const truncatedBytes = keep === null ? 0 : newestSize - keep;
-    if (repair && keep !== null && truncatedBytes > 0) truncateSync(join(dir, names[names.length - 1]), keep);
+    if (repair && keep !== null && truncatedBytes > 0) truncateDurable(join(dir, names[names.length - 1]), keep);
 
     ids = seen;
     activityIds = new Set(entries.filter((e) => e.type === 'activity').map((e) => e.id));
@@ -220,37 +256,28 @@ export function createJournal({ dir, clock = { now: () => new Date() } }) {
     for (const item of batch) {
       const type = item?.type;
       if (!Object.prototype.hasOwnProperty.call(ENTRY_ID_PREFIX, type)) {
-        throw new TypeError(`journal.append: unknown entry type ${String(type)}`);
+        throw badWrite(`unknown entry type ${String(type)}.`, { type: String(type) });
       }
       if (typeof item.payload !== 'object' || item.payload === null)
-        throw new TypeError(`journal.append: ${type} needs a payload`);
+        throw badWrite(`${type} needs a payload.`, { type });
       const stateChange = STATE_CHANGE_TYPES.has(type);
-      if (!stateChange) {
-        if (typeof item.id !== 'string' || !item.id.startsWith(ENTRY_ID_PREFIX[type])) {
-          throw new TypeError(`journal.append: ${type} id must start with "${ENTRY_ID_PREFIX[type]}"`);
+      // A state change may bring its own operation id, which then dedupes like a fact's.
+      const ownId = !stateChange || item.id !== undefined;
+      if (ownId) {
+        if (typeof item.id !== 'string' || !item.id.startsWith(ENTRY_ID_PREFIX[type]) || (stateChange && SEQ_ID.test(item.id))) {
+          throw badWrite(`${type} id must start with "${ENTRY_ID_PREFIX[type]}".`, { type, id: item.id });
         }
         if (ids.has(item.id) || batchIds.has(item.id)) {
           skipped.push(item.id);
           continue;
         }
       }
-      const activityId = item.payload.activityId;
-      if ((type === 'xp_award' || type === 'battle') && activityId !== undefined) {
-        // Only an activity counts: an item or a battle with that id is not what an award is for.
-        if (typeof activityId !== 'string' || (!activityIds.has(activityId) && !batchActivities.has(activityId))) {
-          throw new CommitQuestError(
-            'CQ_STATE_CONFLICT',
-            `${item.id} refers to ${String(activityId)}, which is not an activity in the journal yet.`,
-            {
-              details: { id: item.id, activityId },
-            },
-          );
-        }
-      }
+      if (seq >= Number.MAX_SAFE_INTEGER) throw badWrite('the journal sequence is exhausted.');
       seq += 1;
+      const prefix = ENTRY_ID_PREFIX[type];
       const entry = {
         seq,
-        id: stateChange ? `equip:${seq}` : /** @type {string} */ (item.id),
+        id: ownId ? /** @type {string} */ (item.id) : `${prefix}${seq}`,
         type,
         at: item.at ?? at,
         schemaVersion: JOURNAL_SCHEMA_VERSION,
@@ -262,10 +289,22 @@ export function createJournal({ dir, clock = { now: () => new Date() } }) {
       try {
         wire = JSON.parse(JSON.stringify(entry));
       } catch (err) {
-        throw new TypeError(`journal.append: ${entry.id} cannot be written as JSON: ${/** @type {Error} */ (err).message}`);
+        throw badWrite(`${entry.id} cannot be written as JSON: ${/** @type {Error} */ (err).message}`, { id: entry.id });
       }
       const problem = envelopeProblem(wire);
-      if (problem) throw new TypeError(`journal.append: ${entry.id}: ${problem}`);
+      if (problem) throw badWrite(`${entry.id}: ${problem}.`, { id: entry.id });
+      if (wire.id !== entry.id || wire.type !== type) throw badWrite(`${entry.id} changed when written as JSON.`);
+      // The reference is checked on the record as written: a payload's toJSON could otherwise point it elsewhere.
+      const activityId = wire.payload.activityId;
+      if ((type === 'xp_award' || type === 'xp_correction' || type === 'battle') && activityId !== undefined) {
+        // Only an activity counts: an item or a battle with that id is not what an award is for.
+        if (typeof activityId !== 'string' || (!activityIds.has(activityId) && !batchActivities.has(activityId))) {
+          throw badWrite(`${entry.id} refers to ${String(activityId)}, which is not an activity in the journal yet.`, {
+            id: entry.id,
+            activityId,
+          });
+        }
+      }
       batchIds.add(entry.id);
       if (type === 'activity') batchActivities.add(entry.id);
       appended.push(wire);
