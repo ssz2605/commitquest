@@ -17,11 +17,17 @@
  *   process is gone, never by age, so a paused (but live) recoverer keeps it and
  *   can't wake up to delete a lock a later writer took. Only an owner that can't
  *   be checked (another machine, an unreadable record) falls back to age.
+ * - Neither lock is ever removed by name after a check: a successor could have
+ *   taken the name in between. A contender first moves the file to a name only
+ *   it knows (rename is atomic, so one contender moves a given file), checks it
+ *   is the very file it judged (same file identity and contents), and only then
+ *   deletes it. A successor's file moved by mistake is put back with a link,
+ *   which never replaces a file that has appeared since.
  * - Release removes the file only if it is still ours. `assertOwned()` lets the
  *   holder check, right before it writes, that it still owns the lock.
  */
 import { randomUUID } from 'node:crypto'
-import { closeSync, openSync, readFileSync, statSync, unlinkSync } from 'node:fs'
+import { closeSync, fstatSync, linkSync, openSync, readFileSync, renameSync, unlinkSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { CommitQuestError } from '../../shared/errors.js'
@@ -54,13 +60,29 @@ const locked = (details) =>
   })
 
 /**
+ * Read a file and who it is, from one open handle so the two can't describe different files.
+ * @param {string} path @returns {{ raw: string, id: string, mtimeMs: number }}
+ */
+function readWithId(path) {
+  const fd = openSync(path, 'r')
+  try {
+    const st = fstatSync(fd)
+    // A deleted file's inode number can be reused, so the times and size are part of the identity too.
+    const id = [st.dev, st.ino, st.birthtimeMs, st.mtimeMs, st.size].join(':')
+    return { raw: readFileSync(fd, 'utf8'), id, mtimeMs: st.mtimeMs }
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/**
  * @param {string} path @param {number} nowMs @param {number} staleMs
- * @returns {{ stale: boolean, info: Record<string, any>, raw: string } | null}  null: the lock is gone
+ * @returns {{ stale: boolean, info: Record<string, any>, raw: string, id: string } | null}  null: the lock is gone
  */
 function inspect(path, nowMs, staleMs) {
-  let raw
+  let read
   try {
-    raw = readFileSync(path, 'utf8')
+    read = readWithId(path)
   } catch (err) {
     if (hasCode(err, 'ENOENT')) return null
     // EIO, EACCES ...: we can't tell whose lock this is, so it is not ours to remove
@@ -69,6 +91,7 @@ function inspect(path, nowMs, staleMs) {
       cause: err,
     })
   }
+  const { raw, id, mtimeMs } = read
   /** @type {Record<string, any>} */
   let info = {}
   try {
@@ -79,18 +102,45 @@ function inspect(path, nowMs, staleMs) {
   }
   // Only a string is a timestamp: anything else is treated as missing, so the file's age decides.
   let created = typeof info.createdAt === 'string' ? Date.parse(info.createdAt) : Number.NaN
-  if (Number.isNaN(created)) {
+  if (Number.isNaN(created)) created = mtimeMs
+  if (info.host === hostname() && Number.isInteger(info.pid)) {
+    return { stale: !processAlive(info.pid), info, raw, id }
+  }
+  return { stale: nowMs - created > staleMs, info, raw, id }
+}
+
+/**
+ * Remove `path` only if it is still the file `seen` describes (see the header). Never throws: a file that can't be
+ * claimed or checked is left alone.
+ * @param {string} path @param {{ raw: string, id: string }} seen @returns {boolean} true when that file was removed
+ */
+function removeIfSame(path, seen) {
+  const claimed = `${path}.claim-${randomUUID()}`
+  try {
+    renameSync(path, claimed)
+  } catch {
+    return false // gone already, or another contender moved it first
+  }
+  let same = false
+  try {
+    const now = readWithId(claimed)
+    same = now.id === seen.id && now.raw === seen.raw
+  } catch {
+    /* unreadable: treat it as someone else's */
+  }
+  if (!same) {
     try {
-      created = statSync(path).mtimeMs
-    } catch (err) {
-      if (hasCode(err, 'ENOENT')) return null
-      throw err
+      linkSync(claimed, path)
+    } catch {
+      /* a newer file took the name: the displaced owner's own ownership check catches this */
     }
   }
-  if (info.host === hostname() && Number.isInteger(info.pid)) {
-    return { stale: !processAlive(info.pid), info, raw }
+  try {
+    unlinkSync(claimed)
+  } catch {
+    /* already gone */
   }
-  return { stale: nowMs - created > staleMs, info, raw }
+  return same
 }
 
 /**
@@ -107,28 +157,32 @@ function removeStale(dir, path, seen, clock, staleMs, pid) {
     if (!hasCode(err, 'EEXIST')) throw err
     try {
       const holder = inspect(mutex, clock.now().getTime(), RECOVER_STALE_MS)
-      if (holder?.stale && readFileSync(mutex, 'utf8') === holder.raw) unlinkSync(mutex)
+      if (holder?.stale) removeIfSame(mutex, holder)
     } catch {
       /* it just finished, or can't be judged: leave it */
     }
     return false
   }
+  // The token makes each recovery lock's record unique, so a successor's never matches one judged dead.
+  const record = JSON.stringify({ pid, host: hostname(), createdAt: clock.now().toISOString(), token: randomUUID() })
   try {
-    writeAll(fd, JSON.stringify({ pid, host: hostname(), createdAt: clock.now().toISOString() }))
+    writeAll(fd, record)
   } catch {
     /* an empty record is judged by its age, like a half-written main lock */
   }
   try {
     const again = inspect(path, clock.now().getTime(), staleMs)
-    if (again && again.stale && again.raw === seen.raw) unlinkSync(path)
+    if (again && again.stale && again.raw === seen.raw && again.id === seen.id) removeIfSame(path, again)
     return true
   } finally {
-    closeSync(fd)
+    let mine = null
     try {
-      unlinkSync(mutex)
+      mine = readWithId(mutex)
     } catch {
       /* already gone */
     }
+    closeSync(fd)
+    if (mine && mine.raw === record) removeIfSame(mutex, mine)
   }
 }
 

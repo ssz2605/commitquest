@@ -415,6 +415,91 @@ describe('store: lock', () => {
     assert.ok(!existsSync(join(dir, RECOVER_FILE)))
   })
 
+  // Replays a successor taking `name` between a contender's check and its removal: the first rename or unlink of
+  // `name` swaps in the successor's file just before it happens.
+  const successorAppearsAt = (name, successor) => {
+    const target = join(dir, name)
+    const realRename = fs.renameSync
+    const realUnlink = fs.unlinkSync
+    let swapped = false
+    const swap = (path) => {
+      if (swapped || String(path) !== target) return
+      swapped = true
+      realUnlink(target)
+      writeFileSync(target, successor)
+    }
+    mock.method(fs, 'renameSync', (from, to) => {
+      swap(from)
+      return realRename(from, to)
+    })
+    mock.method(fs, 'unlinkSync', (path) => {
+      swap(path)
+      return realUnlink(path)
+    })
+    syncBuiltinESMExports()
+  }
+  const restoreFs = () => {
+    mock.restoreAll()
+    syncBuiltinESMExports()
+  }
+
+  it('never removes a successor recovery lock that replaced a dead one after it was checked', () => {
+    const clock = fixedClock('2026-12-07T12:00:00.000Z')
+    writeFileSync(
+      join(dir, LOCK_FILE),
+      JSON.stringify({ pid: 1, host: 'another-machine', createdAt: '2026-12-07T11:00:00.000Z' }),
+    )
+    writeFileSync(
+      join(dir, RECOVER_FILE),
+      JSON.stringify({ pid: 2 ** 22 + 1, host: hostname(), createdAt: '2026-12-07T11:59:00.000Z' }),
+    )
+    const successor = JSON.stringify({
+      pid: process.pid,
+      host: hostname(),
+      createdAt: '2026-12-07T12:00:00.000Z',
+      token: 's',
+    })
+    successorAppearsAt(RECOVER_FILE, successor)
+    try {
+      assert.throws(
+        () => acquireLock(dir, { clock }),
+        (err) => err.code === 'CQ_LOCKED',
+      )
+    } finally {
+      restoreFs()
+    }
+    assert.equal(readFileSync(join(dir, RECOVER_FILE), 'utf8'), successor, 'the live successor keeps its recovery lock')
+    assert.deepEqual(
+      fs.readdirSync(dir).filter((f) => f.includes('.claim-')),
+      [],
+      'no claimed file is left behind',
+    )
+  })
+
+  it('never removes a writer lock that replaced the stale one after it was checked', () => {
+    const clock = fixedClock('2026-12-07T12:00:00.000Z')
+    writeFileSync(
+      join(dir, LOCK_FILE),
+      JSON.stringify({ pid: 1, host: 'another-machine', createdAt: '2026-12-07T11:00:00.000Z' }),
+    )
+    const writer = JSON.stringify({
+      pid: process.pid,
+      host: hostname(),
+      createdAt: '2026-12-07T12:00:00.000Z',
+      token: 'w',
+    })
+    successorAppearsAt(LOCK_FILE, writer)
+    try {
+      assert.throws(
+        () => acquireLock(dir, { clock }),
+        (err) => err.code === 'CQ_LOCKED',
+      )
+    } finally {
+      restoreFs()
+    }
+    assert.equal(readFileSync(join(dir, LOCK_FILE), 'utf8'), writer, 'the new writer keeps its lock')
+  })
+
   it('release never removes a lock that someone else now holds', () => {
     const release = acquireLock(dir)
     writeFileSync(
@@ -489,6 +574,45 @@ describe('store: migrations', () => {
     }
     assert.deepEqual(events, ['backup synced', 'journal append'])
     assert.ok(existsSync(join(dir, 'state.json.bak.1')))
+  })
+
+  it('fails a migration with a typed error and saves nothing when its backup cannot be synced', async () => {
+    await openStore({ dataDir: dir }).write(pushEvent(1))
+    const before = openStore({ dataDir: dir }).entries().length
+    const store = openStore({ dataDir: dir, migrations: [addTitles], schemaVersion: 2 })
+    const realOpen = fs.openSync
+    const realFsync = fs.fsyncSync
+    const realClose = fs.closeSync
+    const open = new Map()
+    mock.method(fs, 'openSync', (path, flags, ...rest) => {
+      const fd = realOpen(path, flags, ...rest)
+      open.set(fd, String(path))
+      return fd
+    })
+    mock.method(fs, 'fsyncSync', (fd) => {
+      if ((open.get(fd) ?? '').includes('state.json.bak.1')) throw Object.assign(new Error('EIO'), { code: 'EIO' })
+      return realFsync(fd)
+    })
+    mock.method(fs, 'closeSync', (fd) => {
+      open.delete(fd)
+      return realClose(fd)
+    })
+    syncBuiltinESMExports()
+    try {
+      await assert.rejects(store.write(pushEvent(2)), (err) => {
+        assert.equal(err.code, 'CQ_SCHEMA_MIGRATION')
+        assert.ok(err.hint)
+        assert.equal(err.cause?.code, 'EIO')
+        return true
+      })
+    } finally {
+      mock.restoreAll()
+      syncBuiltinESMExports()
+    }
+    assert.equal(openStore({ dataDir: dir }).entries().length, before, 'nothing was appended')
+    assert.equal(openStore({ dataDir: dir }).load().state.schemaVersion, 1)
+    await store.write(pushEvent(2))
+    assert.equal(store.load().state.schemaVersion, 2, 'a retry migrates')
   })
 
   it('backs up state.json before migrating it', async () => {
@@ -1385,6 +1509,18 @@ describe('store: review fixes', () => {
         untrack()
       }
       for (const d of [dir, join(dir, 'a')]) assert.ok(synced.includes(d), `${d} synced on the retry`)
+    })
+
+    it('keeps every file in one folder when the data path goes through a symlink and ..', posixOnly, async () => {
+      fs.mkdirSync(join(dir, 'real', 'deep'), { recursive: true })
+      fs.symlinkSync(join(dir, 'real', 'deep'), join(dir, 'link'))
+      const dataDir = `${dir}/link/../data`
+      await openStore({ dataDir, clock: clock() }).write(pushEvent(1))
+      await openStore({ dataDir, clock: clock() }).write(pushEvent(2))
+      const files = fs.readdirSync(join(dir, 'data'))
+      assert.ok(files.some((f) => f.startsWith('journal-')) && files.includes('state.json'), files.join(','))
+      assert.ok(!fs.existsSync(join(dir, 'real', 'data')), 'nothing was written through the symlink')
+      assert.equal(openStore({ dataDir, clock: clock() }).load().state.counters.activityEvents, 2)
     })
 
     it('creates the data folder and its files for the owner only', posixOnly, async () => {

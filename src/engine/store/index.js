@@ -67,13 +67,16 @@ export { STALE_LOCK_MS } from './lock.js'
  * }} options
  */
 export function openStore({
-  dataDir,
+  dataDir: dataDirOption,
   clock = { now: () => new Date() },
   staleLockMs,
   migrations = MIGRATIONS,
   schemaVersion = STATE_SCHEMA_VERSION,
   hooks = {},
 }) {
+  // One absolute, normalized path for every operation. Passed raw, `a/link/../b` is resolved by the OS through the
+  // symlink for mkdir and readdir, but lexically by join for the lock and the files, so the two could differ.
+  const dataDir = resolve(dataDirOption)
   const journal = createJournal({ dir: dataDir, clock })
 
   /** A new state at the schema this store runs: the empty one, taken through the configured migrations. */
@@ -183,7 +186,17 @@ export function openStore({
       }
       if (applied.length && repair) {
         // The rollback copy must be durable before the migrated state is committed: staged, synced and renamed.
-        copyFileAtomic(join(dataDir, candidate.file), join(dataDir, `${STATE_FILE}.bak.${applied[0]}`))
+        // This runs before the journal append, so a failure here leaves everything as it was.
+        const backup = `${STATE_FILE}.bak.${applied[0]}`
+        try {
+          copyFileAtomic(join(dataDir, candidate.file), join(dataDir, backup))
+        } catch (err) {
+          throw new CommitQuestError(
+            'CQ_SCHEMA_MIGRATION',
+            `The backup taken before upgrading the save data (${backup}) could not be written, so nothing was saved.`,
+            { hint: 'Check the disk and the data folder permissions, then try again.', cause: err },
+          )
+        }
       }
       recovery.migratedFrom = applied
       recovery.source = candidate.file === STATE_FILE ? 'snapshot' : 'backup'
