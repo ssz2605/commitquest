@@ -9,6 +9,9 @@
  *   and already-unlocked achievements plan nothing, so a repeated sync adds
  *   nothing.
  * - Hidden achievements show as "???" until unlocked.
+ * - Each XP award records the `rulesVersion` that produced it (pass the engine's RULES_VERSION).
+ * - An item reward that names no known item is a content error: the unlock is refused rather than planned
+ *   without its reward, because a later sync would never grant it.
  */
 
 /**
@@ -39,15 +42,24 @@ export function achievementProgress(a, counters) {
 /**
  * Plan the unlocks that the counters now reach.
  * @param {{ achievements: readonly Achievement[], counters: AchievementCounters, unlocked: Iterable<string>,
- *   items?: readonly { id: string, name: string }[] }} input
+ *   items: readonly { id: string, name: string }[], rulesVersion: number }} input
  */
-export function evaluateAchievements({ achievements, counters, unlocked, items = [] }) {
+export function evaluateAchievements({ achievements, counters, unlocked, items, rulesVersion }) {
+  if (!Number.isInteger(rulesVersion) || rulesVersion < 1)
+    throw new RangeError('rulesVersion must be a positive integer')
   const have = new Set(unlocked)
   /** @type {{ type: string, id: string, payload: Record<string, unknown> }[]} */
   const entries = []
   const newlyUnlocked = []
   for (const a of [...achievements].sort((x, y) => (x.id < y.id ? -1 : 1))) {
     if (have.has(a.id) || !achievementProgress(a, counters).done) continue
+    // Content may still name the item instead of giving its id.
+    const item = a.item_reward
+      ? (items.find((i) => i.id === a.item_reward) ?? items.find((i) => i.name === a.item_reward))
+      : null
+    if (a.item_reward && !item) {
+      throw new RangeError(`achievement "${a.id}" rewards unknown item "${a.item_reward}"`)
+    }
     newlyUnlocked.push(a.id)
     entries.push({ type: 'achievement_unlock', id: `ach:${a.id}`, payload: { achievementId: a.id } })
     if (a.xp_reward > 0) {
@@ -60,19 +72,16 @@ export function evaluateAchievements({ achievements, counters, unlocked, items =
           baseXp: a.xp_reward,
           multiplier: 1,
           awardedXp: a.xp_reward,
+          rulesVersion,
         },
       })
     }
-    if (a.item_reward) {
-      // Content may still name the item instead of giving its id.
-      const item = items.find((i) => i.id === a.item_reward) ?? items.find((i) => i.name === a.item_reward)
-      if (item) {
-        entries.push({
-          type: 'item_grant',
-          id: `item:ach:${a.id}`,
-          payload: { itemId: item.id, quantity: 1, source: `ach:${a.id}` },
-        })
-      }
+    if (item) {
+      entries.push({
+        type: 'item_grant',
+        id: `item:ach:${a.id}`,
+        payload: { itemId: item.id, quantity: 1, source: `ach:${a.id}` },
+      })
     }
   }
   return { entries, unlocked: newlyUnlocked }

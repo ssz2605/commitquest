@@ -19,10 +19,13 @@ export const SUMMARY_XP = Object.freeze({ pullRequests: 20, reviews: 3, issues: 
 
 /**
  * @param {{ days: readonly { date: string, count: number }[], eventDates: Iterable<string>,
- *   totals?: { pullRequests?: number, reviews?: number, issues?: number } | null }} input
+ *   totals?: { pullRequests?: number, reviews?: number, issues?: number } | null, rulesVersion: number }} input
  *   `totals` is given only for the first backfill; its award id makes a second one a no-op anyway.
+ *   `rulesVersion` is the engine's RULES_VERSION, recorded on every award.
  */
-export function planBackfill({ days, eventDates, totals = null }) {
+export function planBackfill({ days, eventDates, totals = null, rulesVersion }) {
+  if (!Number.isInteger(rulesVersion) || rulesVersion < 1)
+    throw new RangeError('rulesVersion must be a positive integer')
   const covered = new Set(eventDates)
   if (days.length) {
     const numbers = days.map((d) => dayNumber(d.date))
@@ -50,7 +53,16 @@ export function planBackfill({ days, eventDates, totals = null }) {
     entries.push({
       type: 'xp_award',
       id: `award:backfill:day:${date}`,
-      payload: { entryType: 'backfill', label: 'legacy', date, count, baseXp: xp, multiplier: 1, awardedXp: xp },
+      payload: {
+        entryType: 'backfill',
+        label: 'legacy',
+        date,
+        count,
+        baseXp: xp,
+        multiplier: 1,
+        awardedXp: xp,
+        rulesVersion,
+      },
     })
   }
   if (totals) {
@@ -69,6 +81,7 @@ export function planBackfill({ days, eventDates, totals = null }) {
           baseXp: xp,
           multiplier: 1,
           awardedXp: xp,
+          rulesVersion,
         },
       })
     }

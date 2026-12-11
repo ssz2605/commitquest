@@ -8,8 +8,10 @@
  * - The current class changes only when the leader scores at least 20% more
  *   than it and has led for 14 days in a row. Until then the result is
  *   provisional. The caller stores `state` and passes it back next time.
- * - No evidence gives `full-stack-ranger`; aggregate-only history is
- *   provisional.
+ * - No evidence in the window gives `full-stack-ranger`, provisionally;
+ *   aggregate-only history keeps the current class, provisionally.
+ * - A first detection stays provisional, and is not stored as the current
+ *   class, until its leader has led for 14 days.
  */
 import { dayNumber } from './calendar.js'
 
@@ -46,15 +48,25 @@ export function detectClass({ classes, touched, today, previous, aggregateOnly =
     .sort(([a, sa], [b, sb]) => sb - sa || (a < b ? -1 : 1))
   const leader = ranked[0]?.[0] ?? null
 
-  if (aggregateOnly || !leader) {
+  if (aggregateOnly) {
     const classId = prior.classId ?? FALLBACK_CLASS
     return {
       classId,
-      provisional: aggregateOnly,
+      provisional: true,
       leader,
       scores,
-      reason: aggregateOnly ? 'aggregate-only' : 'no-evidence',
-      state: { classId, leaderId: null, leaderSince: null },
+      reason: 'aggregate-only',
+      state: { classId: prior.classId, leaderId: null, leaderSince: null },
+    }
+  }
+  if (!leader) {
+    return {
+      classId: FALLBACK_CLASS,
+      provisional: true,
+      leader,
+      scores,
+      reason: 'no-evidence',
+      state: { classId: FALLBACK_CLASS, leaderId: null, leaderSince: null },
     }
   }
 
@@ -63,13 +75,25 @@ export function detectClass({ classes, touched, today, previous, aggregateOnly =
   const state = { leaderId: leader, leaderSince }
   const current = prior.classId
 
-  if (!current || current === leader) {
+  if (!current) {
+    // Not stored as the current class until confirmed, so a repeat on the same day stays provisional.
+    const confirmed = ledDays >= LEAD_DAYS
     return {
       classId: leader,
-      provisional: !current && ledDays < LEAD_DAYS,
+      provisional: !confirmed,
       leader,
       scores,
-      reason: current ? 'leading' : 'first-detection',
+      reason: 'first-detection',
+      state: { classId: confirmed ? leader : null, ...state },
+    }
+  }
+  if (current === leader) {
+    return {
+      classId: leader,
+      provisional: false,
+      leader,
+      scores,
+      reason: 'leading',
       state: { classId: leader, ...state },
     }
   }

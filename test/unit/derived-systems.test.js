@@ -87,6 +87,28 @@ describe('stats', () => {
 describe('class detection', () => {
   const today = '2026-12-05'
 
+  it('a first detection stays provisional on repeated calls until its leader has led 14 days', () => {
+    const touched = { '.tsx': 60, '.py': 25 }
+    const first = detectClass({ classes, touched, today })
+    const again = detectClass({ classes, touched, today, previous: first.state })
+    assert.deepEqual([again.classId, again.provisional], ['frontend-knight', true])
+    const later = detectClass({ classes, touched, today: addDays(today, 14), previous: again.state })
+    assert.deepEqual(
+      [later.classId, later.provisional, later.state.classId],
+      ['frontend-knight', false, 'frontend-knight'],
+    )
+  })
+
+  it('no evidence in the window gives the ranger even after another class, provisionally', () => {
+    const r = detectClass({
+      classes,
+      touched: {},
+      today,
+      previous: { classId: 'backend-mage', leaderId: 'backend-mage', leaderSince: '2026-01-01' },
+    })
+    assert.deepEqual([r.classId, r.provisional, r.reason], [FALLBACK_CLASS, true, 'no-evidence'])
+  })
+
   it('60% .tsx over the window gives Frontend Knight; no files give the ranger', () => {
     const r = detectClass({ classes, touched: { '.tsx': 60, '.py': 25, '.sql': 15 }, today })
     assert.equal(r.classId, 'frontend-knight')
@@ -138,7 +160,7 @@ describe('achievements', () => {
   const counters = { commits: 12, prsMerged: 1, reviews: 1, issuesClosed: 0, longestStreakDays: 8, level: 3 }
 
   it('unlocks what the counters reach, with XP and item under stable ids', () => {
-    const { entries, unlocked } = evaluateAchievements({ achievements, counters, unlocked: [], items })
+    const { entries, unlocked } = evaluateAchievements({ rulesVersion: 1, achievements, counters, unlocked: [], items })
     assert.deepEqual(unlocked, ['first-blood', 'first-review', 'merged-pr', 'ten-commits', 'week-of-code'])
     assert.deepEqual(
       entries.filter((e) => e.id.includes('week-of-code')).map((e) => [e.type, e.id]),
@@ -152,19 +174,36 @@ describe('achievements', () => {
   })
 
   it('a repeated sync unlocks nothing new', () => {
-    const first = evaluateAchievements({ achievements, counters, unlocked: [], items })
-    const second = evaluateAchievements({ achievements, counters, unlocked: first.unlocked, items })
+    const first = evaluateAchievements({ rulesVersion: 1, achievements, counters, unlocked: [], items })
+    const second = evaluateAchievements({ rulesVersion: 1, achievements, counters, unlocked: first.unlocked, items })
     assert.deepEqual(second, { entries: [], unlocked: [] })
   })
 
   it('streak achievements use the longest streak and level ones the current level', () => {
     const r = evaluateAchievements({
+      rulesVersion: 1,
       achievements,
       counters: { ...counters, longestStreakDays: 30, level: 5 },
       unlocked: [],
+      items,
     })
     assert.ok(r.unlocked.includes('streak-master'))
     assert.ok(r.unlocked.includes('level-five'))
+  })
+
+  it('records the rules version on every award', () => {
+    const { entries } = evaluateAchievements({ rulesVersion: 3, achievements, counters, unlocked: [], items })
+    const awards = entries.filter((e) => e.type === 'xp_award')
+    assert.ok(awards.length > 0)
+    for (const e of awards) assert.equal(e.payload.rulesVersion, 3)
+    assert.throws(() => evaluateAchievements({ achievements, counters, unlocked: [], items }), RangeError)
+  })
+
+  it('refuses an unlock whose item reward cannot be resolved, instead of dropping the item', () => {
+    assert.throws(
+      () => evaluateAchievements({ rulesVersion: 1, achievements, counters, unlocked: [], items: [] }),
+      /week-of-code.*lockfile-buckler|unknown item/,
+    )
   })
 
   it('masks hidden achievements until unlocked', () => {
@@ -191,7 +230,7 @@ describe('backfill', () => {
   ]
 
   it('never counts a date that event data covers, and caps each day at 20 legacy XP', () => {
-    const { entries, coverage, estimatedDates } = planBackfill({ days, eventDates: ['2026-12-04'] })
+    const { entries, coverage, estimatedDates } = planBackfill({ rulesVersion: 1, days, eventDates: ['2026-12-04'] })
     assert.deepEqual(
       entries.map((e) => [e.id, e.payload.awardedXp, e.payload.label]),
       [
@@ -209,7 +248,12 @@ describe('backfill', () => {
   })
 
   it('awards the window summary once, under one id', () => {
-    const { entries } = planBackfill({ days: [], eventDates: [], totals: { pullRequests: 2, reviews: 4, issues: 1 } })
+    const { entries } = planBackfill({
+      rulesVersion: 1,
+      days: [],
+      eventDates: [],
+      totals: { pullRequests: 2, reviews: 4, issues: 1 },
+    })
     assert.deepEqual(entries, [
       {
         type: 'xp_award',
@@ -221,6 +265,7 @@ describe('backfill', () => {
           baseXp: 55,
           multiplier: 1,
           awardedXp: 55,
+          rulesVersion: 1,
         },
       },
     ])
@@ -228,18 +273,18 @@ describe('backfill', () => {
 
   it('is the same when run again, and refuses more than 365 days', () => {
     assert.deepEqual(
-      planBackfill({ days, eventDates: [] }),
-      planBackfill({ days: [...days].reverse(), eventDates: [] }),
+      planBackfill({ rulesVersion: 1, days, eventDates: [] }),
+      planBackfill({ rulesVersion: 1, days: [...days].reverse(), eventDates: [] }),
     )
     const long = [
       { date: '2025-01-01', count: 1 },
       { date: '2026-01-01', count: 1 },
     ]
-    assert.throws(() => planBackfill({ days: long, eventDates: [] }), RangeError)
+    assert.throws(() => planBackfill({ rulesVersion: 1, days: long, eventDates: [] }), RangeError)
     const year = [
       { date: '2025-01-02', count: 1 },
       { date: '2026-01-01', count: 1 },
     ]
-    assert.equal(planBackfill({ days: year, eventDates: [] }).entries.length, 2)
+    assert.equal(planBackfill({ rulesVersion: 1, days: year, eventDates: [] }).entries.length, 2)
   })
 })
