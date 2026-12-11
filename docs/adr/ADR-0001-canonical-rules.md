@@ -36,9 +36,10 @@ tests must match the fixture.
 - Commits per local day: the first 20 earn 10 XP each, the next 20 earn 1 XP each, any beyond 40 earn 0, so
   commits can earn at most **220 base XP** a day. The count is per local calendar date, in commit order. The
   cap applies to base XP, before the streak multiplier and item bonus. Each push is one award, rounded once, so
-  the awarded XP from commits is at most `round(220 × 2.0 × 1.2) = 528` a day when all 40 commits arrive in
-  one push; split across pushes, per-award rounding can give a little less (40 one-commit pushes give
-  `20 × 24 + 20 × 2 = 520`). The PRD's "max 220 XP/day" means base XP.
+  the daily total depends on how commits are grouped into pushes: at the top modifiers (2.0 × 1.2) one
+  40-commit push earns `round(220 × 2.4) = 528`, 40 one-commit pushes earn `20 × 24 + 20 × 2 = 520`, and the
+  most any grouping can earn is **530** (for example, a 20-commit push for 480 plus ten 2-commit pushes for 5
+  each). The PRD's "max 220 XP/day" means base XP.
 - `streakMultiplier = min(2.0, 1 + 0.05 × currentDays)`, where `currentDays` is the streak as of the
   activity's own local date. "Focused" (7+ days) is a label only.
 - Item `xp_bonus` is additive and capped at +20%. There is no `xp_bonus` field in item content today, so
