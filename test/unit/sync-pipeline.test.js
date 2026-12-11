@@ -649,3 +649,68 @@ describe('planEntries privacy', () => {
     assert.equal(calls, 1)
   })
 })
+
+describe('private history in a public-only run', () => {
+  it('keeps recorded merge details when a repeat is sparse', async () => {
+    const store = memoryStore()
+    const rich = ev(
+      'PullRequestEvent',
+      { action: 'closed', number: 21, nodeId: 'PR_21', title: 'PR 21', merged: true, additions: 1000 },
+      '2026-12-06T10:00:00Z',
+      { id: 201 },
+    )
+    await sync([rich], store)
+    const resolveBattle = (a) => (a.payload.details.linesAdded == null ? null : { outcome: 'win', seed: 1 })
+    const result = await sync([prMerged(21, '2026-12-06T10:00:00Z', { id: 201 })], store, { resolveBattle })
+    assert.deepEqual(
+      result.battles.map((b) => b.id),
+      ['battle:PR_21'],
+    )
+  })
+
+  it('keeps a node id learned from a private copy private', async () => {
+    const store = memoryStore()
+    const bare = ev(
+      'PullRequestEvent',
+      { action: 'closed', number: 22, title: 'PR 22', merged: true },
+      '2026-12-06T10:00:00Z',
+      { id: 202 },
+    )
+    await sync([bare], store)
+    const privateCopy = { ...prMerged(22, '2026-12-06T10:00:00Z', { id: 202 }), visibility: 'private' }
+    await sync([privateCopy], store, { includePrivate: true, resolveBattle: () => null })
+    const identity = store.journal.find((e) => e.type === 'pr_identity')
+    assert.equal(identity.payload.private, true)
+    let calls = 0
+    const resolveBattle = () => {
+      calls += 1
+      return { outcome: 'win', seed: 1 }
+    }
+    const publicRun = await sync([], store, { resolveBattle })
+    assert.equal(calls, 0)
+    assert.equal(publicRun.battles.length, 0)
+    const optedIn = await sync([], store, { resolveBattle, includePrivate: true })
+    assert.equal(optedIn.battles.length, 1)
+  })
+
+  it('does not correct a private award in a run without the opt-in', async () => {
+    const store = memoryStore()
+    const privatePush = { ...push(5, '2026-12-06T10:00:00Z', { id: 203 }), visibility: 'private' }
+    await sync([privatePush], store, { includePrivate: true })
+    const earlier = push(1, '2026-12-05T10:00:00Z', { id: 204 })
+    const corrections = () => store.journal.filter((e) => e.type === 'xp_correction').length
+    await sync([earlier], store)
+    assert.equal(corrections(), 0)
+    await sync([push(1, '2026-12-05T11:00:00Z', { id: 205 })], store, { includePrivate: true })
+    assert.equal(corrections(), 1, 'with the opt-in the private award is corrected as before')
+  })
+
+  it('does not count a refused private activity as a duplicate', async () => {
+    const store = memoryStore()
+    const privatePush = { ...push(1, '2026-12-06T10:00:00Z', { id: 206 }), visibility: 'private' }
+    const result = await sync([privatePush], store)
+    assert.equal(result.newActivities, 0)
+    assert.equal(result.duplicatesSkipped, 0)
+    assert.equal(store.journal.length, 0)
+  })
+})

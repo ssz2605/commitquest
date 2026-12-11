@@ -80,7 +80,7 @@ function historyFrom(journal, batch) {
  * @param {JournalEntry[]} journal @param {NormalizedActivity[]} fresh
  * @param {import('./rules.js').AwardRules} rules @param {Set<string>} known
  */
-function planCorrections(journal, fresh, rules, known) {
+function planCorrections(journal, fresh, rules, known, includePrivate) {
   if (!fresh.length) return []
   const history = historyFrom(journal, fresh)
   /** @type {Map<string, JournalEntry['payload']>} */
@@ -104,6 +104,9 @@ function planCorrections(journal, fresh, rules, known) {
     const activity = activities.get(e.payload.activityId)
     const now = current.get(e.id)
     if (!activity || !now) continue
+    // A run without the opt-in still counts private days toward the streak (history above), but never hands a
+    // private activity to the rules or corrects its award.
+    if (/** @type {any} */ (activity).repository?.private && !includePrivate) continue
     const next = rules.award(/** @type {any} */ (activity), history)
     if (!next || next.multiplier === now.multiplier) continue
     // Awards are immutable history: only a streak change under the same rules is corrected, never a rule change.
@@ -183,11 +186,11 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
   // entry an earlier copy left. That entry is written whether or not the battle settles now, so a later sync that
   // fetches nothing (a 304, or an empty batch) can still plan it.
   const batchCopy = new Map(activities.map((a) => [a.id, a]))
-  /** @type {Map<string, string>} */
+  /** @type {Map<string, { prNodeId: string, private?: boolean }>} */
   const identities = new Map()
   for (const e of journal) {
     const p = /** @type {any} */ (e).payload
-    if (e.type === 'pr_identity' && typeof p?.prNodeId === 'string') identities.set(p.activityId, p.prNodeId)
+    if (e.type === 'pr_identity' && typeof p?.prNodeId === 'string') identities.set(p.activityId, p)
   }
   for (const e of journal) {
     if (e.type !== 'activity') continue
@@ -195,22 +198,24 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
     if (recorded.payload.kind !== 'pr_merged') continue
     const copy = /** @type {any} */ (batchCopy.get(e.id))
     // The run's privacy choice applies to recorded history too: no private merge reaches the resolver without it.
-    const isPrivate = recorded.payload.repository?.private || copy?.payload.repository?.private
+    const identity = identities.get(e.id)
+    // A node id learned from a private copy stays private, even if the merge was first recorded as public.
+    const isPrivate = recorded.payload.repository?.private || copy?.payload.repository?.private || identity?.private
     if (isPrivate && !includePrivate) continue
     // The newest copy carries the newest details (lines changed, for example), but a sparse copy must not hide a
     // PR node id that is already known, from the record or from an earlier pr_identity.
     const learned = copy?.payload.details?.prNodeId
-    const nodeId = recorded.payload.details?.prNodeId ?? identities.get(e.id) ?? learned
-    if (learned && !recorded.payload.details?.prNodeId && !identities.has(e.id)) {
+    const nodeId = recorded.payload.details?.prNodeId ?? identity?.prNodeId ?? learned
+    if (learned && !recorded.payload.details?.prNodeId && !identity) {
       const id = `pr-id:${e.id}`
-      if (!known.has(id)) entries.push({ type: 'pr_identity', id, payload: { activityId: e.id, prNodeId: learned } })
+      const payload = { activityId: e.id, prNodeId: learned, private: Boolean(copy.payload.repository?.private) }
+      if (!known.has(id)) entries.push({ type: 'pr_identity', id, payload })
       known.add(id)
     }
-    const base = copy ?? recorded
-    planBattle({
-      ...base,
-      payload: { ...base.payload, details: { ...base.payload.details, prNodeId: nodeId ?? null } },
-    })
+    // Details merge field by field: a newer copy adds what it knows, and a sparse one (nulls) hides nothing.
+    const details = { ...recorded.payload.details }
+    for (const [key, value] of Object.entries(copy?.payload.details ?? {})) if (value != null) details[key] = value
+    planBattle({ ...recorded, payload: { ...recorded.payload, details: { ...details, prNodeId: nodeId ?? null } } })
   }
   for (const activity of fresh) {
     entries.push({ type: 'activity', id: activity.id, payload: activity.payload })
@@ -240,9 +245,17 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
     }
     planBattle(activity)
   }
-  const corrections = planCorrections(journal, fresh, rules, known)
+  const corrections = planCorrections(journal, fresh, rules, known, includePrivate)
   entries.push(...corrections)
-  return { entries, fresh, awards, battles, corrections, duplicates: allowed.length - fresh.length }
+  return {
+    entries,
+    fresh,
+    awards,
+    battles,
+    corrections,
+    eligible: allowed.length,
+    duplicates: allowed.length - fresh.length,
+  }
 }
 
 /**
@@ -360,7 +373,8 @@ export async function runSync({
       pages: fetched.notModified ? 0 : Math.min(pages, Math.max(1, Math.ceil(fetched.events.length / 100))),
     },
     newActivities: newActivities.length,
-    duplicatesSkipped: activities.length - newActivities.length,
+    // Only activities this run may keep count: a private one refused without the opt-in is not a duplicate.
+    duplicatesSkipped: (p?.eligible ?? 0) - newActivities.length,
     excluded,
     xpAwarded: [...awards, ...corrections].reduce((sum, a) => sum + a.payload.awardedXp, 0),
     activities: newActivities.map((a) => ({ id: a.id, ...a.payload })),
