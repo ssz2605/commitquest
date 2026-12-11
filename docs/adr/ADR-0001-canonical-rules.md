@@ -82,7 +82,8 @@ tests must match the fixture.
   | Buff | `buff:<id>` |
   | Manual adjustment | `adj:<id>` |
   | Late-activity XP correction | `award-adj:<award id>:<new multiplier>` |
-  | PR identity learned later | `pr-id:<activity id>`, and `pr-id:<activity id>:private` for a private copy |
+  | PR identity learned later | `pr-id:<activity id>` |
+  | Private copy of a recorded activity | `private:<activity id>` |
 
 - Equip and unequip are state changes, not facts, but each operation still needs a stable id: the caller
   passes `equip:<operation id>`, generated once per user action and reused on retry, so a retried equip is
@@ -95,9 +96,12 @@ tests must match the fixture.
   one back to an earlier value. The id is never derived from the values.
 - A merge written before its PR node id was known gets a `pr_identity` entry when a later copy brings the id,
   whether or not its battle settles in that sync. It changes no state and awards nothing; sync reads it to plan
-  the battle (`battle:<PR node id>`) on any later run. It records whether the copy was private, and a run
-  without the private-activity opt-in does not use a private one. A private copy of a merge recorded as public
-  adds `pr-id:<activity id>:private` even when the node id was already known; privacy only ever tightens.
+  the battle (`battle:<PR node id>`) on any later run. A node id from a private copy is kept only with the
+  private-activity opt-in.
+- Privacy is classified per activity and only ever tightens. A private copy of an activity recorded as public
+  leaves a `private_mark` (`private:<activity id>`), with or without the opt-in and holding nothing from the
+  copy. Without the opt-in, an activity that is private by its record, a mark or a copy in the batch is not
+  passed to the award rules (no corrections) or to the battle resolver.
 
 *Rationale:* ids taken from the source make retries and repeated syncs idempotent without trusting the caller.
 *Impact:* #38 (store), #33, #37, #40, #31.
