@@ -184,6 +184,7 @@ describe('battle entries', () => {
 
   it('writes the battle, then +10 XP through the multiplier, under stable ids', () => {
     const entries = planBattleEntries({
+      rulesVersion: 1,
       battle: win,
       activityId: 'act:rest:1',
       inventory: empty(),
@@ -199,6 +200,8 @@ describe('battle entries', () => {
     )
     assert.equal(entries[1].payload.baseXp, BATTLE_VICTORY_XP)
     assert.equal(entries[1].payload.awardedXp, 15)
+    assert.equal(entries[1].payload.rulesVersion, 1)
+    assert.throws(() => planBattleEntries({ battle: win, activityId: 'x', inventory: empty(), items }), RangeError)
     assert.equal(entries[0].payload.activityId, 'act:rest:1')
   })
 
@@ -211,22 +214,33 @@ describe('battle entries', () => {
     })
     assert.equal(loss.outcome, 'loss')
     assert.deepEqual(
-      planBattleEntries({ battle: loss, activityId: 'act:rest:2', inventory: owned('cache-crystal'), items }).map(
-        (e) => e.type,
-      ),
+      planBattleEntries({
+        rulesVersion: 1,
+        battle: loss,
+        activityId: 'act:rest:2',
+        inventory: owned('cache-crystal'),
+        items,
+      }).map((e) => e.type),
       ['battle'],
     )
   })
 
   it('grants the loot once under the battle id, and skips a unique item already owned', () => {
     const dropped = { ...win, rewards: { xp: 10, itemRef: 'immutable-tag' } }
-    const first = planBattleEntries({ battle: dropped, activityId: 'act:rest:1', inventory: empty(), items })
+    const first = planBattleEntries({
+      rulesVersion: 1,
+      battle: dropped,
+      activityId: 'act:rest:1',
+      inventory: empty(),
+      items,
+    })
     assert.deepEqual(first.at(-1), {
       type: 'item_grant',
       id: 'item:battle:PR_small',
       payload: { itemId: 'immutable-tag', quantity: 1, source: 'battle:PR_small' },
     })
     const again = planBattleEntries({
+      rulesVersion: 1,
       battle: dropped,
       activityId: 'act:rest:1',
       inventory: owned('immutable-tag'),
@@ -239,7 +253,8 @@ describe('battle entries', () => {
     assert.equal(findItem(items, "Debugger's Lens")?.id, 'debuggers-lens')
     const lens = { ...win, rewards: { xp: 10, itemRef: "Debugger's Lens" } }
     assert.equal(
-      planBattleEntries({ battle: lens, activityId: 'a', inventory: empty(), items }).at(-1).payload.itemId,
+      planBattleEntries({ rulesVersion: 1, battle: lens, activityId: 'a', inventory: empty(), items }).at(-1).payload
+        .itemId,
       'debuggers-lens',
     )
   })

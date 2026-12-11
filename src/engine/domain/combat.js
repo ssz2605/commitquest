@@ -160,12 +160,15 @@ export function resolveBattle({ prNodeId, coverage = 'event', pr, player, monste
 
 /**
  * Journal entries for a resolved battle, after its activity: the battle, then its XP and loot on a win.
- * The XP goes through the award formula, so the caller passes the streak multiplier at merge time.
+ * The XP goes through the award formula, so the caller passes the streak multiplier at merge time, and the
+ * engine's RULES_VERSION, which the award records (`combatRulesVersion` versions the battle, not the award).
  * @param {{ battle: NonNullable<ReturnType<typeof resolveBattle>>, activityId: string,
  *   inventory: import('./inventory.js').Inventory, items: readonly import('./inventory.js').Item[],
- *   multiplier?: number }} input
+ *   multiplier?: number, rulesVersion: number }} input
  */
-export function planBattleEntries({ battle, activityId, inventory, items, multiplier = 1 }) {
+export function planBattleEntries({ battle, activityId, inventory, items, multiplier = 1, rulesVersion }) {
+  if (!Number.isInteger(rulesVersion) || rulesVersion < 1)
+    throw new RangeError('rulesVersion must be a positive integer')
   const { prNodeId } = battle
   /** @type {{ type: string, id?: string, payload: Record<string, unknown> }[]} */
   const entries = [{ type: 'battle', id: battle.id, payload: { ...battle, activityId } }]
@@ -180,6 +183,7 @@ export function planBattleEntries({ battle, activityId, inventory, items, multip
       baseXp: BATTLE_VICTORY_XP,
       multiplier,
       awardedXp: Math.round(BATTLE_VICTORY_XP * multiplier),
+      rulesVersion,
     },
   })
   if (battle.rewards.itemRef && findItem(items, battle.rewards.itemRef)) {
