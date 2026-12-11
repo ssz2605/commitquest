@@ -6,9 +6,10 @@
  * - Entries are folded by `seq`, never by timestamp.
  * - Every entry has a stable namespaced `id`; appending an id that already
  *   exists is skipped, so retries and repeated syncs never duplicate data.
- *   Equip/unequip entries are state changes, not facts: they keep the caller's
- *   operation id when given (so a retried equip is skipped, not replayed over a
- *   later change), and get `equip:<seq>` otherwise. `state_set` gets `set:<seq>`.
+ *   Equip/unequip entries are state changes, not facts, but still need the
+ *   caller's stable operation id (`equip:<op id>`), so a retried equip is
+ *   skipped instead of replayed over a later change; the store never invents
+ *   one. `state_set`, written by the store itself, gets `set:<seq>`.
  * - One write is one group. When it holds more than one entry, the first
  *   carries `batch: <n>` (this entry and the next n-1 belong together). A group
  *   cut short at the end of the journal (a crash or a short write) is dropped
@@ -262,7 +263,8 @@ export function createJournal({ dir, clock = { now: () => new Date() } }) {
         throw badWrite(`${type} needs a payload.`, { type });
       const stateChange = STATE_CHANGE_TYPES.has(type);
       // A state change may bring its own operation id, which then dedupes like a fact's.
-      const ownId = !stateChange || item.id !== undefined;
+      // Only the store's own state_set may go without an id; everything a caller sends must bring a stable one.
+      const ownId = type !== 'state_set' || item.id !== undefined;
       if (ownId) {
         if (typeof item.id !== 'string' || !item.id.startsWith(ENTRY_ID_PREFIX[type]) || (stateChange && SEQ_ID.test(item.id))) {
           throw badWrite(`${type} id must start with "${ENTRY_ID_PREFIX[type]}".`, { type, id: item.id });

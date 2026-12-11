@@ -112,7 +112,7 @@ describe('store: journal and snapshot', () => {
     await store.write(pushEvent(1));
     const before = journalText();
     await rejectsWith(
-      store.write([{ type: 'item_equip', payload: { slot: 'weapon', itemId: 'not-owned' } }]),
+      store.write([{ type: 'item_equip', id: 'equip:op-1', payload: { slot: 'weapon', itemId: 'not-owned' } }]),
       'CQ_STATE_CONFLICT',
     );
     assert.equal(journalText(), before);
@@ -134,7 +134,7 @@ describe('store: journal and snapshot', () => {
     clock.set('2026-12-01T08:00:00.000Z'); // month rotation
     await store.write([
       { type: 'item_grant', id: 'item:battle:PR_1', payload: { itemId: 'parser-prism', source: 'battle:PR_1' } },
-      { type: 'item_equip', payload: { slot: 'weapon', itemId: 'parser-prism' } },
+      { type: 'item_equip', id: 'equip:op-2', payload: { slot: 'weapon', itemId: 'parser-prism' } },
       { type: 'achievement_unlock', id: 'ach:first-blood', payload: { achievementId: 'first-blood' } },
       {
         type: 'quest_claim',
@@ -144,7 +144,7 @@ describe('store: journal and snapshot', () => {
       { type: 'buff_grant', id: 'buff:focused:2026-12-01', payload: { id: 'focused', name: 'Focused' } },
       ...pushEvent(3, 20),
     ]);
-    await store.write([{ type: 'item_unequip', payload: { slot: 'weapon' } }]);
+    await store.write([{ type: 'item_unequip', id: 'equip:op-3', payload: { slot: 'weapon' } }]);
 
     assert.deepEqual(
       readdirSync(dir)
@@ -551,6 +551,8 @@ describe('store: review fixes', () => {
       assert.deepEqual(retry.skipped, ['equip:op-a']);
       assert.equal(store.load().state.inventory.equipped.weapon, null);
       await assert.rejects(store.write([{ ...equip, id: 'equip:7' }]), conflict, 'seq-shaped ids are reserved');
+      const { id: _id, ...noId } = equip;
+      await assert.rejects(store.write([noId]), conflict, 'an equip needs a stable operation id');
     });
 
     it('checks the activity reference on the record as written', async () => {
