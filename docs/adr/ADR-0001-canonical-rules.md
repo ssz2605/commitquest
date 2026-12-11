@@ -82,7 +82,7 @@ tests must match the fixture.
   | Buff | `buff:<id>` |
   | Manual adjustment | `adj:<id>` |
   | Late-activity XP correction | `award-adj:<award id>:<new multiplier>` |
-  | PR identity learned later | `pr-id:<activity id>` |
+  | PR identity learned later | `pr-id:<activity id>`, and `pr-id:<activity id>:private` for a private copy |
 
 - Equip and unequip are state changes, not facts, but each operation still needs a stable id: the caller
   passes `equip:<operation id>`, generated once per user action and reused on retry, so a retried equip is
@@ -96,7 +96,8 @@ tests must match the fixture.
 - A merge written before its PR node id was known gets a `pr_identity` entry when a later copy brings the id,
   whether or not its battle settles in that sync. It changes no state and awards nothing; sync reads it to plan
   the battle (`battle:<PR node id>`) on any later run. It records whether the copy was private, and a run
-  without the private-activity opt-in does not use a private one.
+  without the private-activity opt-in does not use a private one. A private copy of a merge recorded as public
+  adds `pr-id:<activity id>:private` even when the node id was already known; privacy only ever tightens.
 
 *Rationale:* ids taken from the source make retries and repeated syncs idempotent without trusting the caller.
 *Impact:* #38 (store), #33, #37, #40, #31.
