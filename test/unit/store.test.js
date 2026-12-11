@@ -696,6 +696,37 @@ describe('store: migrations', () => {
     assert.equal(third.appended.length, 0, 'a retry still appends nothing')
   })
 
+  it('falls back when a migration step fails on one snapshot, but still refuses a missing migration', async () => {
+    await openStore({ dataDir: dir }).write(pushEvent(1), { streak: { days: 3 } }, 'op-1')
+    await openStore({ dataDir: dir }).write(pushEvent(2))
+    assert.ok(existsSync(join(dir, 'state.json.bak')))
+    const snap = snapshotOnDisk()
+    writeFileSync(join(dir, 'state.json'), JSON.stringify({ ...snap, streak: 'garbage' }))
+    const strict = {
+      from: 1,
+      to: 2,
+      migrate: (s) => {
+        if (s.streak !== null && typeof s.streak !== 'object') throw new Error('streak is not an object')
+        return { ...s, schemaVersion: 2, streak: s.streak && { currentDays: s.streak.days } }
+      },
+    }
+    const open = () => openStore({ dataDir: dir, migrations: [strict], schemaVersion: 2 })
+    const { state, recovery } = open().load()
+    assert.equal(recovery.source, 'backup')
+    assert.ok(recovery.damaged.some((d) => d.file === 'state.json' && /streak is not an object/.test(d.problem)))
+    assert.deepEqual(state.streak, { currentDays: 3 })
+    rmSync(join(dir, 'state.json.bak'))
+    const fromJournal = open().load()
+    assert.equal(fromJournal.recovery.source, 'journal')
+    assert.deepEqual(fromJournal.state.streak, { currentDays: 3 })
+    await open().write(pushEvent(3))
+    assert.throws(
+      () => openStore({ dataDir: dir, migrations: [], schemaVersion: 3 }).load(),
+      (err) => err.code === 'CQ_SCHEMA_MIGRATION' && !err.details?.stepFailed,
+      'a missing migration fails closed',
+    )
+  })
+
   it('migrates old values when it has only the journal to rebuild from', async () => {
     await openStore({ dataDir: dir }).write(pushEvent(1), { streak: { days: 3 } }, 'op-1')
     const rename = {
@@ -1009,6 +1040,21 @@ describe('store: review fixes', () => {
         id,
         payload: { activityId: 'act:rest:1', prNodeId: 'P', ...(details === undefined ? {} : { details }) },
       })
+      // Details may come before the node id: an update then names no node id, but never an empty one.
+      const early = {
+        type: 'pr_identity',
+        id: 'pr-id:act:rest:1:details:filesChanged',
+        payload: { activityId: 'act:rest:1', details: { filesChanged: 2 } },
+      }
+      assert.equal((await store.write([early])).appended.length, 1)
+      await rejectsWith(
+        store.write([{ ...early, id: 'pr-id:act:rest:1:details:x', payload: { ...early.payload, prNodeId: '' } }]),
+        'CQ_STATE_CONFLICT',
+      )
+      await rejectsWith(
+        store.write([{ type: 'pr_identity', id: 'pr-id:act:rest:1', payload: { activityId: 'act:rest:1' } }]),
+        'CQ_STATE_CONFLICT',
+      )
       await rejectsWith(store.write([update(undefined)]), 'CQ_STATE_CONFLICT')
       await rejectsWith(store.write([update({})]), 'CQ_STATE_CONFLICT')
       await rejectsWith(

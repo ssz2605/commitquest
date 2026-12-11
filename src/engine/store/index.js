@@ -182,7 +182,18 @@ export function openStore({
         })
         continue
       }
-      const { state, applied } = runMigrations(candidate.state, migrations, schemaVersion)
+      // A step that fails on this snapshot's data is this snapshot's problem: the next candidate or a full replay
+      // goes through the same migration with other input. Data newer than this build, or a missing migration,
+      // fails the same way for every candidate, so it stops the load.
+      let migratedCandidate
+      try {
+        migratedCandidate = runMigrations(candidate.state, migrations, schemaVersion)
+      } catch (err) {
+        if (!(/** @type {any} */ (err)?.details?.stepFailed)) throw err
+        damaged.push({ file: candidate.file, problem: /** @type {Error} */ (err).message })
+        continue
+      }
+      const { state, applied } = migratedCandidate
       const unusable = replayProblem(state)
       if (unusable) {
         damaged.push({ file: candidate.file, problem: unusable })

@@ -15,7 +15,12 @@ import { CommitQuestError } from '../../shared/errors.js'
 
 /** @typedef {{ from: number, to: number, migrate: (state: any) => any }} Migration */
 
-/** @param {string} message @param {object} [details] */
+/**
+ * `details.stepFailed` marks a failure of a migration step on this particular state (it threw, or returned a
+ * state that breaks the rules below). Without it the failure is about the build: data newer than it understands,
+ * or no migration for a version. Recovery may try other input for the first kind, never for the second.
+ * @param {string} message @param {object} [details]
+ */
 const failed = (message, details) =>
   new CommitQuestError('CQ_SCHEMA_MIGRATION', message, {
     hint: 'Your data was not changed. Update CommitQuest or run `commitquest doctor`.',
@@ -52,15 +57,16 @@ export function runMigrations(state, migrations, target) {
       const reason = err instanceof Error ? err.message : String(err)
       throw failed(`Migration ${version} → ${step.to} failed: ${reason}`, {
         from: version,
+        stepFailed: true,
       })
     }
     if (!next || next.schemaVersion !== step.to)
-      throw failed(`Migration ${version} → ${step.to} did not set schemaVersion.`, { from: version })
+      throw failed(`Migration ${version} → ${step.to} did not set schemaVersion.`, { from: version, stepFailed: true })
     if (next.xp?.total !== before.xp || next.counters?.xpAwards !== before.awards) {
-      throw failed(`Migration ${version} → ${step.to} changed awarded XP.`, { from: version })
+      throw failed(`Migration ${version} → ${step.to} changed awarded XP.`, { from: version, stepFailed: true })
     }
     if (next.meta?.lastSeq !== before.lastSeq || next.derivedFingerprint !== before.fingerprint) {
-      throw failed(`Migration ${version} → ${step.to} moved the journal cursor.`, { from: version })
+      throw failed(`Migration ${version} → ${step.to} moved the journal cursor.`, { from: version, stepFailed: true })
     }
     applied.push(version)
     current = next

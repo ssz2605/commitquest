@@ -23,9 +23,10 @@
  * - `pr_identity` (`pr-id:<activity id>`) records a merged PR's node id that
  *   its activity was written without, and optionally (`details`) what a later
  *   copy added to it, such as lines changed, so its battle can still be
- *   planned and settled on a later sync. Details learned after that are added
- *   by `pr-id:<activity id>:details:<field,...>` entries, named for the fields
- *   they fill, which must be non-empty. It changes no state.
+ *   planned and settled on a later sync. Details learned after that, or before
+ *   the node id is known, are added by `pr-id:<activity id>:details:<field,...>`
+ *   entries, named for the fields they fill: they must carry details, and a
+ *   node id only if one is known. It changes no state.
  * - `private_mark` (`private:<activity id>`) records that a copy of an
  *   activity was private, so later runs keep treating it as private. It holds
  *   nothing else and changes no state. It may name an activity that was never
@@ -312,7 +313,12 @@ export function createJournal({ dir, clock = { now: () => new Date() } }) {
         const nodeId = wire.payload.prNodeId
         const base = `pr-id:${activityId}`
         const update = typeof entry.id === 'string' && entry.id.startsWith(`${base}:details:`)
-        if (activityId === undefined || typeof nodeId !== 'string' || !nodeId || (entry.id !== base && !update)) {
+        const nodeIdOk = typeof nodeId === 'string' && nodeId !== ''
+        if (
+          activityId === undefined ||
+          (entry.id !== base && !update) ||
+          !(nodeIdOk || (update && nodeId === undefined))
+        ) {
           throw badWrite(`${entry.id} needs an activityId matching its id and a prNodeId.`, { id: entry.id })
         }
         const details = wire.payload.details
