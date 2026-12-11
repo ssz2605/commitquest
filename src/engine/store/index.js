@@ -26,7 +26,7 @@
  */
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { CommitQuestError } from '../../shared/errors.js'
 import { SETTABLE, STATE_SCHEMA_VERSION, emptyState, foldEntries } from './fold.js'
 import { syncDir } from './fsx.js'
@@ -151,24 +151,24 @@ export function openStore({
       // A snapshot that passes the shape checks can still be wrong (an XP total no award history adds up to):
       // it is used only if the journal tail replays onto it, otherwise the next candidate or a full replay is.
       const tail = entries.filter((e) => e.seq > state.meta.lastSeq)
+      // The journal is the truth for every fact it records (PRD: rebuild from journal equals snapshot). A snapshot
+      // that disagrees on one is wrong even at the journal's tip, so it is not used. A journal that can't replay
+      // from the start leaves nothing to compare. The snapshot is untrusted input: anything that goes wrong while
+      // replaying onto it or comparing it marks it damaged, so recovery moves on instead of failing the load.
+      const truth = rebuild()
+      const migrated = applied.length > 0
       let folded
       try {
         folded = foldEntries(tail, state)
+        if (truth && !isDeepStrictEqual(journalFacts(folded, !migrated), journalFacts(truth, !migrated))) {
+          damaged.push({ file: candidate.file, problem: 'it does not match the journal' })
+          continue
+        }
       } catch (err) {
-        if (/** @type {any} */ (err)?.code !== 'CQ_DATA_CORRUPT') throw err
         damaged.push({
           file: candidate.file,
           problem: `the journal does not replay onto it: ${/** @type {Error} */ (err).message}`,
         })
-        continue
-      }
-      // The journal is the truth for every fact it records (PRD: rebuild from journal equals snapshot). A snapshot
-      // that disagrees on one is wrong even at the journal's tip, so it is not used. A journal that can't replay
-      // from the start leaves nothing to compare.
-      const truth = rebuild()
-      const migrated = applied.length > 0
-      if (truth && !isDeepStrictEqual(journalFacts(folded, !migrated), journalFacts(truth, !migrated))) {
-        damaged.push({ file: candidate.file, problem: 'it does not match the journal' })
         continue
       }
       // A migration may reshape settable values the journal holds in their old shape. The next write journals the
@@ -225,19 +225,24 @@ export function openStore({
   /**
    * Make the data folder's path durable: fsync every ancestor directory, so a power loss can't unlink a folder
    * holding an acknowledged save. Done once per store, whether or not this run created the folders, so a retry
-   * (even in a new process) after a failed sync still completes it. An ancestor we can't open is not one we
-   * created, so its own durability is not ours to establish.
+   * (even in a new process) after a failed sync still completes it. A directory that holds a link this save
+   * created must sync, or the save fails. Above those, an ancestor we can't open (EACCES, EPERM) is not one we
+   * created, so its durability is not ours to establish. Known limit: a retry in a new process can't tell which
+   * folders the failed first save created, so it excuses an unreadable parent too.
+   * @param {string | undefined} createdDir  the first directory this save created, from mkdirSync
    */
   let pathDurable = false
-  function syncPath() {
+  function syncPath(createdDir) {
     if (pathDurable) return
+    const createdUnder = createdDir ? dirname(resolve(createdDir)) : null
     try {
       for (let dir = dirname(resolve(dataDir)); ; dir = dirname(dir)) {
+        const holdsCreatedLink = createdUnder !== null && (dir === createdUnder || dir.startsWith(createdUnder + sep))
         try {
           syncDir(dir)
         } catch (err) {
           const code = /** @type {any} */ (err)?.code
-          if (code !== 'EACCES' && code !== 'EPERM') throw err
+          if (holdsCreatedLink || (code !== 'EACCES' && code !== 'EPERM')) throw err
         }
         if (dirname(dir) === dir) break
       }
@@ -255,8 +260,8 @@ export function openStore({
    * @param {(state: StoreState|null) => WritePlan | void | Promise<WritePlan | void>} fn
    */
   async function transaction(fn) {
-    mkdirSync(dataDir, { recursive: true })
-    syncPath()
+    // Owner-only: the folder holds activity history and privacy marks, not for other local accounts to read.
+    syncPath(mkdirSync(dataDir, { recursive: true, mode: 0o700 }))
     const release = acquireLock(dataDir, { clock, staleMs: staleLockMs })
     try {
       const { state, recovery, migratedSet } = readState()
@@ -279,7 +284,14 @@ export function openStore({
 
       // A `set` is journaled with the facts it goes with, in the same group, so a crash after the append
       // replays it too instead of keeping the old character, streak or coverage.
-      const planned = [...(plan.entries ?? [])]
+      // Settable values a migration reshaped are journaled once per schema version (see readState), before the
+      // caller's entries, so a change the caller makes in this same write is applied after them and wins.
+      /** @type {NewEntry[]} */
+      const planned = []
+      if (Object.keys(migratedSet).length) {
+        planned.push({ type: 'state_set', id: `set:migration:${schemaVersion}`, payload: { values: migratedSet } })
+      }
+      planned.push(...(plan.entries ?? []))
       if (Object.keys(set).length) {
         // A stable id, never a counter, and never derived from the values: the caller's operation id, made once
         // per change and reused only to retry it. Values can't identify a change (A, then B, then A again must
@@ -289,10 +301,6 @@ export function openStore({
         }
         const id = `set:op:${plan.setId}`
         planned.push({ type: 'state_set', id, payload: { values: json } })
-      }
-      // Settable values a migration reshaped are journaled once per schema version (see readState).
-      if (Object.keys(migratedSet).length) {
-        planned.push({ type: 'state_set', id: `set:migration:${schemaVersion}`, payload: { values: migratedSet } })
       }
       const { entries: appended, skipped } = journal.prepare(planned)
       let next

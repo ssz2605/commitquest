@@ -12,7 +12,7 @@ import fs, {
 } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { hostname, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { openStore, derivedView, foldEntries, emptyState } from '../../src/engine/store/index.js'
 import { acquireLock, LOCK_FILE } from '../../src/engine/store/lock.js'
 import { runMigrations } from '../../src/engine/store/migrations.js'
@@ -1184,6 +1184,43 @@ describe('store: review fixes', () => {
       assert.equal(reread.load().recovery.source, 'snapshot', 'and the next snapshot matches the journal')
     })
 
+    it('falls back from a snapshot with a malformed list member instead of failing the load', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() })
+      await store.write([{ type: 'item_grant', id: 'item:a', payload: { itemId: 'gem', quantity: 1 } }])
+      const snap = snapshotOnDisk()
+      for (const bad of [
+        { inventory: { ...snap.inventory, items: [null] } },
+        { battles: { ...snap.battles, recent: [null] } },
+        { achievements: { unlocked: [null] } },
+        { quests: { claims: [null] } },
+        { buffs: [null] },
+      ]) {
+        writeFileSync(join(dir, 'state.json'), JSON.stringify({ ...snap, ...bad }))
+        rmSync(join(dir, 'state.json.bak'), { force: true })
+        const { state, recovery } = openStore({ dataDir: dir, clock: clock() }).load()
+        assert.equal(state.inventory.items[0].quantity, 1, Object.keys(bad)[0])
+        assert.equal(recovery.source, 'journal')
+      }
+      await openStore({ dataDir: dir, clock: clock() }).write(pushEvent(1))
+    })
+
+    it('lets the caller change a value in the same write that journals its migration', async () => {
+      await openStore({ dataDir: dir, clock: clock() }).write(pushEvent(1), { streak: { days: 3 } }, 'op-1')
+      const rename = {
+        from: 1,
+        to: 2,
+        migrate: (s) => ({ ...s, schemaVersion: 2, streak: s.streak && { currentDays: s.streak.days } }),
+      }
+      const store = openStore({ dataDir: dir, clock: clock(), migrations: [rename], schemaVersion: 2 })
+      const result = await store.write(pushEvent(2), { streak: { currentDays: 4 } }, 'op-2')
+      assert.deepEqual(result.state.streak, { currentDays: 4 })
+      assert.deepEqual(store.load().state.streak, { currentDays: 4 })
+      rmSync(join(dir, 'state.json'))
+      rmSync(join(dir, 'state.json.bak'), { force: true })
+      const replayed = openStore({ dataDir: dir, clock: clock(), migrations: [rename], schemaVersion: 2 }).load()
+      assert.deepEqual(replayed.state.streak, { currentDays: 4 }, 'the journal replays the same order')
+    })
+
     it('keeps a valid snapshot that a migration reshaped', async () => {
       await openStore({ dataDir: dir, clock: clock() }).write([
         { type: 'item_grant', id: 'item:a', payload: { itemId: 'gem', quantity: 1 } },
@@ -1282,6 +1319,49 @@ describe('store: review fixes', () => {
         untrack()
       }
       for (const d of [dir, join(dir, 'a')]) assert.ok(synced.includes(d), `${d} synced on the retry`)
+    })
+
+    it('creates the data folder and its files for the owner only', posixOnly, async () => {
+      const dataDir = join(dir, 'private', 'cq')
+      const store = openStore({ dataDir, clock: clock() })
+      await store.write(pushEvent(1))
+      const mode = (p) => fs.statSync(p).mode & 0o777
+      assert.equal(mode(dataDir), 0o700)
+      assert.equal(mode(join(dir, 'private')), 0o700)
+      for (const f of fs.readdirSync(dataDir)) assert.equal(mode(join(dataDir, f)) & 0o077, 0, `${f} is owner-only`)
+    })
+
+    it('fails a first save when the folder holding its new link cannot be opened to sync', posixOnly, async () => {
+      const dataDir = join(dir, 'a', 'b')
+      const realOpen = fs.openSync
+      mock.method(fs, 'openSync', (path, flags, ...rest) => {
+        if (String(path) === dir && flags === 'r') throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+        return realOpen(path, flags, ...rest)
+      })
+      syncBuiltinESMExports()
+      try {
+        await assert.rejects(openStore({ dataDir, clock: clock() }).write(pushEvent(1)), (e) => e.code === 'CQ_UNKNOWN')
+      } finally {
+        mock.restoreAll()
+        syncBuiltinESMExports()
+      }
+    })
+
+    it('excuses an unreadable ancestor above the folders a save created', posixOnly, async () => {
+      const dataDir = join(dir, 'a')
+      const above = dirname(dir)
+      const realOpen = fs.openSync
+      mock.method(fs, 'openSync', (path, flags, ...rest) => {
+        if (String(path) === above && flags === 'r') throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+        return realOpen(path, flags, ...rest)
+      })
+      syncBuiltinESMExports()
+      try {
+        await openStore({ dataDir, clock: clock() }).write(pushEvent(1))
+      } finally {
+        mock.restoreAll()
+        syncBuiltinESMExports()
+      }
     })
 
     it('a new journal file whose folder cannot be synced is an unknown outcome', posixOnly, async () => {

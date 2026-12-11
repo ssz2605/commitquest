@@ -43,6 +43,17 @@ export function replayProblem(s) {
     return 'bad battles'
   if (!isObject(s.counters) || !Number.isInteger(s.counters.activityEvents) || !Number.isInteger(s.counters.xpAwards))
     return 'bad counters'
+  // Members too: recovery compares them with the journal, and replay extends them.
+  const str = (/** @type {unknown} */ v) => typeof v === 'string'
+  if (
+    !s.inventory.items.every((i) => isObject(i) && str(i.itemId) && Number.isSafeInteger(i.quantity) && i.quantity > 0)
+  )
+    return 'bad inventory items'
+  if (!Object.values(s.inventory.equipped).every((v) => v === null || str(v))) return 'bad equipped items'
+  if (!s.achievements.unlocked.every((a) => isObject(a) && str(a.id))) return 'bad achievements'
+  if (!s.quests.claims.every((q) => isObject(q) && str(q.questId) && str(q.periodKey))) return 'bad quest claims'
+  if (!s.buffs.every((b) => isObject(b) && str(b.id))) return 'bad buffs'
+  if (!s.battles.recent.every(isObject)) return 'bad battles'
   return null
 }
 

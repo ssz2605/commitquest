@@ -98,7 +98,7 @@ function removeStale(dir, path, seen, clock, staleMs) {
   const mutex = join(dir, RECOVER_FILE)
   let fd
   try {
-    fd = openSync(mutex, 'wx')
+    fd = openSync(mutex, 'wx', 0o600)
   } catch (err) {
     if (!hasCode(err, 'EEXIST')) throw err
     try {
@@ -145,7 +145,7 @@ export function acquireLock(
   for (let attempt = 0; attempt < 3; attempt += 1) {
     let fd
     try {
-      fd = openSync(path, 'wx')
+      fd = openSync(path, 'wx', 0o600)
     } catch (err) {
       if (!hasCode(err, 'EEXIST')) throw err
       const state = inspect(path, clock.now().getTime(), staleMs)

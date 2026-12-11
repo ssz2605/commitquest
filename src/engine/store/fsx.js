@@ -79,7 +79,7 @@ export function syncDir(dir) {
 export function writeFileAtomic(file, data, { beforeRename } = {}) {
   const temp = `${file}.tmp-${process.pid}`
   try {
-    const fd = openSync(temp, 'w')
+    const fd = openSync(temp, 'w', 0o600) // owner-only, like every file the store creates
     try {
       writeAll(fd, data)
       fsyncSync(fd)
@@ -106,7 +106,7 @@ export function writeFileAtomic(file, data, { beforeRename } = {}) {
  */
 export function appendDurable(file, data) {
   const created = !existsSync(file)
-  const fd = openSync(file, 'a')
+  const fd = openSync(file, 'a', 0o600)
   const before = fstatSync(fd).size
   try {
     writeAll(fd, data)
