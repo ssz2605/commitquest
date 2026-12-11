@@ -21,8 +21,9 @@
  *   journal has been validated. A bad line anywhere else is corruption: the
  *   journal is never guessed at.
  * - `pr_identity` (`pr-id:<activity id>`) records a merged PR's node id that
- *   its activity was written without, so its battle can still be planned on a
- *   later sync. It changes no state.
+ *   its activity was written without, and optionally (`details`) what a later
+ *   copy added to it, such as lines changed, so its battle can still be
+ *   planned and settled on a later sync. It changes no state.
  * - `private_mark` (`private:<activity id>`) records that a copy of an
  *   activity was private, so later runs keep treating it as private. It holds
  *   nothing else and changes no state.
@@ -307,6 +308,10 @@ export function createJournal({ dir, clock = { now: () => new Date() } }) {
         const nodeId = wire.payload.prNodeId
         if (activityId === undefined || typeof nodeId !== 'string' || !nodeId || entry.id !== `pr-id:${activityId}`) {
           throw badWrite(`${entry.id} needs an activityId matching its id and a prNodeId.`, { id: entry.id })
+        }
+        const details = wire.payload.details
+        if (details !== undefined && (typeof details !== 'object' || details === null || Array.isArray(details))) {
+          throw badWrite(`${entry.id}: details must be an object.`, { id: entry.id })
         }
       }
       // An award for an activity must name it, so it can never be credited without one.

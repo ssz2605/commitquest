@@ -87,13 +87,30 @@ export function openStore({
    * journal line and back up before migrating. Damaged snapshots are only listed: the transaction moves them
    * aside once its write has committed, so a refused write leaves the data folder as it found it.
    * @param {{ repair?: boolean }} [options]
-   * @returns {{ state: StoreState|null, recovery: Recovery, migratedSet: Record<string, unknown> }}
+   * @returns {{ state: StoreState|null, recovery: Recovery, migratedSet: Record<string, unknown>, journalSchema: number }}
    */
   function readState({ repair = false } = {}) {
     // Snapshot first: a writer that finishes between the two reads can only leave the snapshot behind the
     // journal (replayed below), never ahead of it.
     const { candidates, damaged } = readSnapshots(dataDir)
     const { entries, truncatedBytes } = journal.read({ repair })
+    // The journal records the newest schema that has written to it (see transaction). A store that understands
+    // less must refuse it even with no snapshot to say so: replaying it would take newer-shaped values in under
+    // the older label.
+    const journalSchema = entries.reduce((max, e) => {
+      const m = e.type === 'state_set' ? /^set:migration:(\d+)$/.exec(e.id) : null
+      return m ? Math.max(max, Number(m[1])) : max
+    }, 1)
+    if (journalSchema > schemaVersion) {
+      throw new CommitQuestError(
+        'CQ_SCHEMA_MIGRATION',
+        `Saved data is schema ${journalSchema}; this CommitQuest understands up to ${schemaVersion}.`,
+        {
+          hint: 'Your data was not changed. Update CommitQuest or run `commitquest doctor`.',
+          details: { from: journalSchema, target: schemaVersion },
+        },
+      )
+    }
     /** Settable fields the journal has written: only those can be checked against it. */
     const setKeys = [
       ...new Set(entries.flatMap((e) => (e.type === 'state_set' ? Object.keys(e.payload.values ?? {}) : []))),
@@ -201,7 +218,7 @@ export function openStore({
       recovery.migratedFrom = applied
       recovery.source = candidate.file === STATE_FILE ? 'snapshot' : 'backup'
       recovery.replayed = tail.length
-      return { state: folded, recovery, migratedSet }
+      return { state: folded, recovery, migratedSet, journalSchema }
     }
 
     if (!base) {
@@ -216,14 +233,14 @@ export function openStore({
             },
           )
         }
-        return { state: null, recovery, migratedSet: {} }
+        return { state: null, recovery, migratedSet: {}, journalSchema }
       }
       base = freshState()
       recovery.source = 'journal'
     }
 
     recovery.replayed = entries.length
-    return { state: foldEntries(entries, /** @type {StoreState} */ (base)), recovery, migratedSet: {} }
+    return { state: foldEntries(entries, /** @type {StoreState} */ (base)), recovery, migratedSet: {}, journalSchema }
   }
 
   /**
@@ -278,7 +295,7 @@ export function openStore({
     syncPath(mkdirSync(dataDir, { recursive: true, mode: 0o700 }))
     const release = acquireLock(dataDir, { clock, staleMs: staleLockMs })
     try {
-      const { state, recovery, migratedSet } = readState()
+      const { state, recovery, migratedSet, journalSchema } = readState()
       const plan = (await fn(state ? structuredClone(state) : null)) ?? {}
       const set = plan.set ?? {}
       const refuse = (/** @type {string} */ message) =>
@@ -299,10 +316,12 @@ export function openStore({
       // A `set` is journaled with the facts it goes with, in the same group, so a crash after the append
       // replays it too instead of keeping the old character, streak or coverage.
       // Settable values a migration reshaped are journaled once per schema version (see readState), before the
-      // caller's entries, so a change the caller makes in this same write is applied after them and wins.
+      // caller's entries, so a change the caller makes in this same write is applied after them and wins. The
+      // entry is written by the first write at a schema newer than the journal's, even with nothing reshaped, so
+      // the journal itself says which schema its later entries are shaped for, and an older store refuses it.
       /** @type {NewEntry[]} */
       const planned = []
-      if (Object.keys(migratedSet).length) {
+      if (Object.keys(migratedSet).length || schemaVersion > journalSchema) {
         planned.push({ type: 'state_set', id: `set:migration:${schemaVersion}`, payload: { values: migratedSet } })
       }
       planned.push(...(plan.entries ?? []))

@@ -549,6 +549,7 @@ describe('store: migrations', () => {
     const realOpen = fs.openSync
     const realFsync = fs.fsyncSync
     const realClose = fs.closeSync
+    const realRename = fs.renameSync
     const open = new Map()
     const events = []
     mock.method(fs, 'openSync', (path, flags, ...rest) => {
@@ -558,8 +559,16 @@ describe('store: migrations', () => {
       return fd
     })
     mock.method(fs, 'fsyncSync', (fd) => {
-      if ((open.get(fd) ?? '').includes('state.json.bak.1')) events.push('backup synced')
+      const path = open.get(fd) ?? ''
+      if (path.includes('state.json.bak.1')) events.push('backup synced')
+      // Only a folder sync after the rename makes the backup's name durable.
+      if (path === dir && events.includes('backup renamed')) events.push('folder synced')
       return realFsync(fd)
+    })
+    mock.method(fs, 'renameSync', (from, to) => {
+      const result = realRename(from, to)
+      if (String(to) === join(dir, 'state.json.bak.1')) events.push('backup renamed')
+      return result
     })
     mock.method(fs, 'closeSync', (fd) => {
       open.delete(fd)
@@ -572,8 +581,65 @@ describe('store: migrations', () => {
       mock.restoreAll()
       syncBuiltinESMExports()
     }
-    assert.deepEqual(events, ['backup synced', 'journal append'])
+    const before = events.slice(0, events.indexOf('journal append'))
+    assert.deepEqual(before.slice(0, 2), ['backup synced', 'backup renamed'], events.join(', '))
+    // Windows has no directory fsync, so the folder sync is checked on POSIX only.
+    if (process.platform !== 'win32') assert.ok(before.includes('folder synced'), events.join(', '))
     assert.ok(existsSync(join(dir, 'state.json.bak.1')))
+  })
+
+  it('an older store refuses a journal a newer schema wrote, even without the newer snapshot', async () => {
+    await openStore({ dataDir: dir }).write(pushEvent(1), { streak: { days: 3 } }, 'op-1')
+    const rename = {
+      from: 1,
+      to: 2,
+      migrate: (s) => ({ ...s, schemaVersion: 2, streak: s.streak && { currentDays: s.streak.days } }),
+    }
+    for (const migration of [rename, addTitles]) {
+      rmSync(dir, { recursive: true, force: true })
+      mkdirSync(dir)
+      await openStore({ dataDir: dir }).write(pushEvent(1), { streak: { days: 3 } }, 'op-1')
+      const crashing = openStore({
+        dataDir: dir,
+        migrations: [migration],
+        schemaVersion: 2,
+        hooks: {
+          beforeSnapshot: () => {
+            throw new Error('killed')
+          },
+        },
+      })
+      await assert.rejects(crashing.write(pushEvent(2)), /killed/)
+      assert.equal(snapshotOnDisk().schemaVersion, 1, 'the snapshot still says schema 1')
+      const older = openStore({ dataDir: dir })
+      const journalBefore = older.entries().length
+      assert.throws(
+        () => older.load(),
+        (err) => err.code === 'CQ_SCHEMA_MIGRATION' && Boolean(err.hint),
+      )
+      await assert.rejects(older.write(pushEvent(3)), (err) => err.code === 'CQ_SCHEMA_MIGRATION')
+      assert.equal(older.entries().length, journalBefore, 'the older store wrote nothing')
+      const newer = openStore({ dataDir: dir, migrations: [migration], schemaVersion: 2 })
+      assert.equal(newer.load().state.schemaVersion, 2, 'the newer store still opens it')
+    }
+  })
+
+  it('an older store refuses a journal a newer store started from scratch', async () => {
+    const crashing = openStore({
+      dataDir: dir,
+      migrations: [addTitles],
+      schemaVersion: 2,
+      hooks: {
+        beforeSnapshot: () => {
+          throw new Error('killed')
+        },
+      },
+    })
+    await assert.rejects(crashing.write(pushEvent(1)), /killed/)
+    assert.throws(
+      () => openStore({ dataDir: dir }).load(),
+      (err) => err.code === 'CQ_SCHEMA_MIGRATION',
+    )
   })
 
   it('fails a migration with a typed error and saves nothing when its backup cannot be synced', async () => {
@@ -613,6 +679,21 @@ describe('store: migrations', () => {
     assert.equal(openStore({ dataDir: dir }).load().state.schemaVersion, 1)
     await store.write(pushEvent(2))
     assert.equal(store.load().state.schemaVersion, 2, 'a retry migrates')
+  })
+
+  it('writes the schema mark once, not on every write', async () => {
+    const store = openStore({ dataDir: dir, migrations: [addTitles], schemaVersion: 2 })
+    await store.write(pushEvent(1))
+    await store.write(pushEvent(2))
+    assert.deepEqual(
+      store
+        .entries()
+        .filter((e) => e.id.startsWith('set:migration:'))
+        .map((e) => e.id),
+      ['set:migration:2'],
+    )
+    const third = await store.write(pushEvent(2))
+    assert.equal(third.appended.length, 0, 'a retry still appends nothing')
   })
 
   it('backs up state.json before migrating it', async () => {
@@ -853,6 +934,24 @@ describe('store: review fixes', () => {
         ]),
         conflict,
       )
+      await store.write(pushEvent(2)) // so only the details can be what is refused
+      for (const details of ['lines', [1], null]) {
+        await assert.rejects(
+          store.write([
+            {
+              type: 'pr_identity',
+              id: 'pr-id:act:rest:2',
+              payload: { activityId: 'act:rest:2', prNodeId: 'P', details },
+            },
+          ]),
+          conflict,
+        )
+      }
+      const details = { linesAdded: 1000, linesRemoved: 2, filesChanged: 3 }
+      await store.write([
+        { type: 'pr_identity', id: 'pr-id:act:rest:2', payload: { activityId: 'act:rest:2', prNodeId: 'P', details } },
+      ])
+      assert.deepEqual(store.entries().find((e) => e.id === 'pr-id:act:rest:2').payload.details, details)
     })
 
     it('records a private mark for a recorded activity, with no change to state', async () => {
