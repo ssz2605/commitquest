@@ -353,6 +353,34 @@ describe('runSync', () => {
     )
   })
 
+  it('keeps a PR node id learned while the battle could not settle, for a later empty sync', async () => {
+    const store = memoryStore()
+    const bare = ev(
+      'PullRequestEvent',
+      { action: 'closed', number: 16, title: 'PR 16', merged: true },
+      '2026-12-06T10:00:00Z',
+      { id: 81 },
+    )
+    await sync([bare], store)
+    const full = prMerged(16, '2026-12-06T10:00:00Z', { id: 81 })
+    const unsettled = await sync([full], store, { resolveBattle: () => null })
+    assert.equal(unsettled.battles.length, 0)
+    const noResolver = await sync([full], store)
+    assert.equal(noResolver.battles.length, 0)
+    assert.deepEqual(
+      store.journal.filter((e) => e.type === 'pr_identity').map((e) => [e.id, e.payload.prNodeId]),
+      [['pr-id:act:rest:PullRequestEvent:81', 'PR_16']],
+      'recorded once, without awarding the merge again',
+    )
+    const xpEntries = store.journal.filter((e) => e.type === 'xp_award').length
+    const later = await sync([], store, { resolveBattle: () => ({ outcome: 'win', seed: 1 }) })
+    assert.deepEqual(
+      later.battles.map((b) => b.id),
+      ['battle:PR_16'],
+    )
+    assert.equal(store.journal.filter((e) => e.type === 'xp_award').length, xpEntries)
+  })
+
   it('a sparse copy of a recorded merge does not hide its PR node id', async () => {
     const store = memoryStore()
     const full = prMerged(15, '2026-12-06T10:00:00Z', { id: 71 })

@@ -176,14 +176,36 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
   }
   // A merge recorded while no resolver was wired in, or that the resolver could not settle, gets its battle on a
   // later sync: the battle id is still free, so it is planned now.
-  // This batch may carry a newer copy of a recorded merge (now with its PR node id), which settles it instead.
+  // A merge recorded without its PR node id learns it from a newer copy in this batch, or from the pr_identity
+  // entry an earlier copy left. That entry is written whether or not the battle settles now, so a later sync that
+  // fetches nothing (a 304, or an empty batch) can still plan it.
   const batchCopy = new Map(activities.map((a) => [a.id, a]))
+  /** @type {Map<string, string>} */
+  const identities = new Map()
+  for (const e of journal) {
+    const p = /** @type {any} */ (e).payload
+    if (e.type === 'pr_identity' && typeof p?.prNodeId === 'string') identities.set(p.activityId, p.prNodeId)
+  }
   for (const e of journal) {
     if (e.type !== 'activity') continue
-    // Prefer whichever copy has the PR node id: a newer copy may add it, but a sparse one must not hide it.
-    const copy = batchCopy.get(e.id)
     const recorded = /** @type {any} */ (e)
-    const activity = copy?.payload.details?.prNodeId && !recorded.payload.details?.prNodeId ? copy : recorded
+    let activity = recorded
+    // A newer copy may add the PR node id, but a sparse one must not hide it.
+    if (recorded.payload.kind === 'pr_merged' && !recorded.payload.details?.prNodeId) {
+      const learned = batchCopy.get(e.id)?.payload.details?.prNodeId
+      const nodeId = identities.get(e.id) ?? learned
+      if (learned && !identities.has(e.id)) {
+        const id = `pr-id:${e.id}`
+        if (!known.has(id)) entries.push({ type: 'pr_identity', id, payload: { activityId: e.id, prNodeId: learned } })
+        known.add(id)
+      }
+      if (nodeId) {
+        activity = {
+          ...recorded,
+          payload: { ...recorded.payload, details: { ...recorded.payload.details, prNodeId: nodeId } },
+        }
+      }
+    }
     // The run's privacy choice applies to recorded history too: no private merge reaches the resolver without it.
     if (activity.payload.repository?.private && !includePrivate) continue
     planBattle(activity)
