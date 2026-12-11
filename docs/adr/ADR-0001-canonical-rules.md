@@ -90,12 +90,13 @@ tests must match the fixture.
   makes up a counter id for them.
 - Replacing `character`, `streak` or `coverage` is journaled as a `state_set` entry in the same write group as
   the facts it goes with, so a crash after the append replays it too. Its id is stable, never a counter:
-  `set:op:<operation id>` when the caller gives one (required when it stands alone), otherwise
-  `set:facts:<hash of the group's fact ids and the values>`. Retrying the same write skips it, and a new
-  value sent beside facts the journal already has is still saved.
+  `set:op:<operation id>`, which the caller always passes: generated once per change and reused only to retry
+  that change. A retry is skipped instead of replayed over a newer value, and every new change applies, even
+  one back to an earlier value. The id is never derived from the values.
 - A merge written before its PR node id was known gets a `pr_identity` entry when a later copy brings the id,
   whether or not its battle settles in that sync. It changes no state and awards nothing; sync reads it to plan
-  the battle (`battle:<PR node id>`) on any later run.
+  the battle (`battle:<PR node id>`) on any later run. It records whether the copy was private, and a run
+  without the private-activity opt-in does not use a private one.
 
 *Rationale:* ids taken from the source make retries and repeated syncs idempotent without trusting the caller.
 *Impact:* #38 (store), #33, #37, #40, #31.
