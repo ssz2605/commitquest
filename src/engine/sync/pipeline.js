@@ -92,7 +92,11 @@ function planCorrections(journal, fresh, rules, known) {
   }
   for (const e of journal) {
     const now = e.type === 'xp_correction' ? current.get(e.payload.awardId) : undefined;
-    if (now) current.set(e.payload.awardId, { multiplier: e.payload.multiplier, awardedXp: now.awardedXp + e.payload.awardedXp });
+    if (now)
+      current.set(e.payload.awardId, {
+        multiplier: e.payload.multiplier,
+        awardedXp: now.awardedXp + e.payload.awardedXp,
+      });
   }
   const corrections = [];
   for (const e of journal) {
@@ -102,6 +106,8 @@ function planCorrections(journal, fresh, rules, known) {
     if (!activity || !now) continue;
     const next = rules.award(/** @type {any} */ (activity), history);
     if (!next || next.multiplier === now.multiplier) continue;
+    // Awards are immutable history: only a streak change under the same rules is corrected, never a rule change.
+    if (e.payload.meta?.rulesVersion !== next.meta?.rulesVersion) continue;
     const id = `award-adj:${e.id}:${next.multiplier}`;
     if (known.has(id)) continue;
     const total = Math.round(e.payload.baseXp * next.multiplier);
@@ -126,6 +132,15 @@ function planCorrections(journal, fresh, rules, known) {
 }
 
 /**
+ * The issue a closure belongs to, so that closing, reopening and closing it again earns XP once.
+ * @param {NormalizedActivity['payload']} p
+ */
+function issueKey(p) {
+  const n = p.kind === 'issue_closed' ? p.details?.issueNumber : null;
+  return n == null ? null : `${p.repository.nameWithOwner}#${n}`;
+}
+
+/**
  * Plan the journal entries for new activities. Pure.
  * @param {NormalizedActivity[]} activities  sorted, deduped
  * @param {JournalEntry[]} journal  existing entries
@@ -139,9 +154,33 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
   const entries = [];
   const awards = [];
   const battles = [];
+  /** Issues whose closure already earned XP. */
+  const closedIssues = new Set();
+  for (const e of journal) {
+    const key = e.type === 'activity' ? issueKey(e.payload) : null;
+    if (key && known.has(`award:${e.id}:issue_closed`)) closedIssues.add(key);
+  }
+  /** @param {{ id: string, payload: NormalizedActivity['payload'] }} activity */
+  const planBattle = (activity) => {
+    const nodeId = activity.payload.details?.prNodeId;
+    if (activity.payload.kind !== 'pr_merged' || !nodeId || !resolveBattle) return;
+    const id = `battle:${nodeId}`;
+    if (known.has(id)) return;
+    const payload = resolveBattle(/** @type {NormalizedActivity} */ (activity));
+    if (!payload) return;
+    const entry = { type: 'battle', id, payload: { ...payload, id, activityId: activity.id } };
+    entries.push(entry);
+    battles.push(entry);
+    known.add(id); // one battle per PR, even if GitHub reports the merge twice
+  };
+  // A merge recorded while no resolver was wired in, or that the resolver could not settle, gets its battle on a
+  // later sync: the battle id is still free, so it is planned now.
+  for (const e of journal) if (e.type === 'activity') planBattle(/** @type {any} */ (e));
   for (const activity of fresh) {
     entries.push({ type: 'activity', id: activity.id, payload: activity.payload });
-    const award = rules.award(activity.payload, history);
+    const key = issueKey(activity.payload);
+    const award = key && closedIssues.has(key) ? null : rules.award(activity.payload, history);
+    if (key && award) closedIssues.add(key);
     history.count(activity.payload);
     if (award) {
       const entry = {
@@ -163,19 +202,7 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
         awards.push(entry);
       }
     }
-    const nodeId = activity.payload.details.prNodeId;
-    if (activity.payload.kind === 'pr_merged' && nodeId && resolveBattle) {
-      const id = `battle:${nodeId}`;
-      if (!known.has(id)) {
-        const payload = resolveBattle(activity);
-        if (payload) {
-          const entry = { type: 'battle', id, payload: { ...payload, id, activityId: activity.id } };
-          entries.push(entry);
-          battles.push(entry);
-          known.add(id); // one battle per PR, even if GitHub reports the merge twice
-        }
-      }
-    }
+    planBattle(activity);
   }
   const corrections = planCorrections(journal, fresh, rules, known);
   entries.push(...corrections);
@@ -239,7 +266,8 @@ export async function runSync({
   let plan = null;
   /** @type {{ appended: JournalEntry[], skipped: string[] }} */
   let written = { appended: [], skipped: [] };
-  if (activities.length) {
+  // With a resolver, a run also settles battles for merges recorded earlier without one.
+  if (activities.length || resolveBattle) {
     written = await store.transaction(() => {
       checkCancelled(signal);
       plan = planEntries(activities, store.entries(), { rules, resolveBattle });
@@ -259,7 +287,7 @@ export async function runSync({
   const corrections = (p?.corrections ?? []).filter((c) => appendedIds.has(c.id));
   const newActivities = (p?.fresh ?? []).filter((a) => appendedIds.has(a.id));
 
-  if (!activities.length) report({ phase: 'save', message: 'Nothing to save', percent: 90 });
+  if (!activities.length && !resolveBattle) report({ phase: 'save', message: 'Nothing to save', percent: 90 });
   // The journal is written now. A throwing observer must not turn a committed run into a failed one, because a
   // retry would find every entry already recorded and could not report them again.
   try {
@@ -267,10 +295,17 @@ export async function runSync({
   } catch {
     // ignored: the run has committed
   }
+  // The batch is durable now, so a failing clock must not turn the run into a failure.
+  let finishedAt = startedAt;
+  try {
+    finishedAt = clock.now().toISOString();
+  } catch {
+    // keep startedAt
+  }
   return {
     runId: `sync-${startedAt}`,
     startedAt,
-    finishedAt: clock.now().toISOString(),
+    finishedAt,
     notModified: fetched.notModified,
     fetched: {
       events: fetched.events.length,

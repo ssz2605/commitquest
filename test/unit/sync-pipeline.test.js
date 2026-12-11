@@ -10,6 +10,7 @@ import {
   streakDays,
   streakMultiplier,
   planEntries,
+  defaultRules,
 } from '../../src/engine/sync/index.js';
 
 const USER = 'octo-dev';
@@ -80,6 +81,8 @@ function fakeClient(events, { notModified = false } = {}) {
     },
   };
 }
+
+const normalized = (events) => normalizeEvents(events, { username: USER, timezone: 'UTC' }).activities;
 
 const sync = (events, store, extra = {}) =>
   runSync({ client: fakeClient(events), store, username: USER, clock, ...extra });
@@ -253,7 +256,11 @@ describe('runSync', () => {
 
     const second = await sync([late, earlier], store);
     const [correction] = store.journal.filter((e) => e.type === 'xp_correction');
-    assert.deepEqual(store.journal.find((e) => e.id === award.id), original, 'the award itself is never edited');
+    assert.deepEqual(
+      store.journal.find((e) => e.id === award.id),
+      original,
+      'the award itself is never edited',
+    );
     assert.equal(correction.payload.awardId, award.id);
     assert.equal(correction.payload.previousMultiplier, 1.05);
     assert.equal(correction.payload.multiplier, 1.1);
@@ -292,6 +299,72 @@ describe('runSync', () => {
     const rerun = await sync([merged, mergedAgain], store, { resolveBattle });
     assert.equal(rerun.battles.length, 0);
     assert.equal(calls, 1);
+  });
+
+  it('a merge synced without a resolver gets its battle on a later sync', async () => {
+    const store = memoryStore();
+    const merged = prMerged(12, '2026-12-06T10:00:00Z', { id: 31 });
+    await sync([merged], store);
+    assert.equal(store.journal.filter((e) => e.type === 'battle').length, 0);
+    const resolveBattle = () => ({ outcome: 'win', seed: 1 });
+    const later = await sync([], store, { resolveBattle });
+    assert.deepEqual(
+      later.battles.map((b) => b.id),
+      ['battle:PR_12'],
+    );
+    const again = await sync([merged], store, { resolveBattle });
+    assert.equal(again.battles.length, 0, 'still one battle per PR');
+  });
+
+  it('closing, reopening and closing an issue again earns XP once', async () => {
+    const store = memoryStore();
+    const first = await sync([issue('closed', 9, '2026-12-06T09:00:00Z')], store);
+    const second = await sync(
+      [issue('reopened', 9, '2026-12-06T10:00:00Z'), issue('closed', 9, '2026-12-06T11:00:00Z')],
+      store,
+    );
+    assert.equal(first.awards.length, 1);
+    assert.equal(second.newActivities, 1, 'the second closure is still recorded');
+    assert.equal(second.awards.length, 0);
+    const sameBatch = await sync(
+      [issue('closed', 10, '2026-12-06T09:00:00Z'), issue('closed', 10, '2026-12-06T12:00:00Z')],
+      memoryStore(),
+    );
+    assert.equal(sameBatch.awards.length, 1);
+  });
+
+  it('never corrects an award made under other rules', () => {
+    const v2 = {
+      ...defaultRules,
+      award: (p, h) => {
+        const a = defaultRules.award(p, h);
+        return a && { ...a, meta: { ...a.meta, rulesVersion: 2 } };
+      },
+    };
+    const old = planEntries(normalized([push(1, '2026-12-06T10:00:00Z', { id: 41 })]), []).entries.map((e, i) => ({
+      seq: i + 1,
+      ...e,
+    }));
+    const late = planEntries(normalized([push(1, '2026-12-05T10:00:00Z', { id: 42 })]), old, { rules: v2 });
+    assert.equal(late.corrections.length, 0);
+    const same = planEntries(normalized([push(1, '2026-12-05T10:00:00Z', { id: 42 })]), old);
+    assert.equal(same.corrections.length, 1);
+  });
+
+  it('a clock that fails after the write does not fail the run', async () => {
+    const store = memoryStore();
+    let calls = 0;
+    const flaky = {
+      now: () =>
+        calls++
+          ? (() => {
+              throw new Error('clock broke');
+            })()
+          : new Date('2026-12-07T12:00:00Z'),
+    };
+    const result = await runSync({ client: fakeClient([push(1)]), store, username: USER, clock: flaky });
+    assert.equal(result.finishedAt, result.startedAt);
+    assert.equal(result.newActivities, 1);
   });
 
   it('leaves local state untouched on network errors, rate limits and cancel', async () => {
