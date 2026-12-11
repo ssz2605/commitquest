@@ -90,8 +90,9 @@ tests must match the fixture.
   makes up a counter id for them.
 - Replacing `character`, `streak` or `coverage` is journaled as a `state_set` entry in the same write group as
   the facts it goes with, so a crash after the append replays it too. Its id is stable, never a counter:
-  `set:facts:<hash of the group's fact ids>` when it goes with facts, so retrying the same write skips it with
-  them, and `set:op:<operation id>` from the caller when it stands alone.
+  `set:op:<operation id>` when the caller gives one (required when it stands alone), otherwise
+  `set:facts:<hash of the group's fact ids and the values>`. Retrying the same write skips it, and a new
+  value sent beside facts the journal already has is still saved.
 - A merge written before its PR node id was known gets a `pr_identity` entry when a later copy brings the id,
   whether or not its battle settles in that sync. It changes no state and awards nothing; sync reads it to plan
   the battle (`battle:<PR node id>`) on any later run.
