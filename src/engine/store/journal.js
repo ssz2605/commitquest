@@ -352,9 +352,21 @@ export function createJournal({ dir, clock = { now: () => new Date() } }) {
     return { appended: entries, skipped }
   }
 
+  /** fsync the newest journal file, so what a read found there is durable before a write relies on it. */
+  function syncNewest() {
+    if (!lastFile || !existsSync(join(dir, lastFile))) return
+    const fd = openSync(join(dir, lastFile), 'r+')
+    try {
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+  }
+
   return {
     read,
     prepare,
+    syncNewest,
     commit,
     append,
     /** @param {string} id */

@@ -5,11 +5,14 @@
  *   const store = openStore({ dataDir })
  *   const { state } = store.load();                        // read, no lock
  *   await store.write([{ type: 'activity', id: 'act:…', payload }])
- *   await store.transaction(async (state) => ({ entries, set: { character } }))
+ *   // setId: made once per change and kept for its retries, never derived from the values
+ *   await store.transaction(async (state) => ({ entries, set: { character }, setId }))
  *
  * Write protocol, all inside the lock:
- *   1. lock  2. repair + load  3. fold the new entries (validates them)
- *   4. append (fsync)  5. snapshot (atomic, keeps .bak)  6. unlock
+ *   1. lock  2. load  3. fold the new entries (validates them)
+ *   4. repair (truncate a dropped tail, back up before migrating), sync the journal, append (fsync)
+ *   5. snapshot (atomic, keeps .bak)  6. unlock
+ * A write refused in 3 leaves the data folder exactly as it found it.
  * A crash anywhere before step 5 is recovered on the next load by replaying
  * the journal tail; ids make re-running the same write a no-op.
  *
@@ -168,7 +171,7 @@ export function openStore({
     if (createdDir) syncDir(dirname(createdDir))
     const release = acquireLock(dataDir, { clock, staleMs: staleLockMs })
     try {
-      const { state, recovery } = readState({ repair: true })
+      const { state, recovery } = readState()
       const plan = (await fn(state ? structuredClone(state) : null)) ?? {}
       const set = plan.set ?? {}
       const refuse = (/** @type {string} */ message) =>
@@ -215,6 +218,11 @@ export function openStore({
         )
       }
       release.assertOwned() // the callback may have outlived the lock
+      // The write goes ahead, so only now does recovery change files: a refused write leaves them as they were.
+      if (recovery.truncatedBytes > 0 || recovery.migratedFrom.length) readState({ repair: true })
+      // A crashed writer can leave a complete group that never reached fsync. This write may skip its ids and
+      // report success, so it is made durable before anything is acknowledged.
+      journal.syncNewest()
       journal.commit(appended)
       hooks.afterAppend?.()
 

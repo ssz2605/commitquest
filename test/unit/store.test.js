@@ -1041,6 +1041,41 @@ describe('store: review fixes', () => {
       }
     })
 
+    it('a refused write does not repair the journal tail first', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() })
+      await store.write(pushEvent(1))
+      appendFileSync(journalFile(), '{"seq":3,"id":"act:rest:half')
+      const before = readFileSync(journalFile())
+      await rejectsWith(store.write(pushEvent(2), { streak: { currentDays: 2 } }), 'CQ_STATE_CONFLICT')
+      assert.deepEqual(readFileSync(journalFile()), before, 'refused: the partial line is still there')
+      const ok = await store.write(pushEvent(2))
+      assert.ok(ok.recovery.truncatedBytes > 0)
+      assert.equal(store.load().state.xp.total, 20)
+    })
+
+    it('syncs the journal before acknowledging a write that skips everything', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() })
+      await store.write(pushEvent(1))
+      const realOpen = fs.openSync
+      const opened = []
+      mock.method(fs, 'openSync', (path, flags, ...rest) => {
+        opened.push([String(path), flags])
+        return realOpen(path, flags, ...rest)
+      })
+      syncBuiltinESMExports()
+      try {
+        const retry = await store.write(pushEvent(1))
+        assert.equal(retry.appended.length, 0)
+      } finally {
+        mock.restoreAll()
+        syncBuiltinESMExports()
+      }
+      assert.ok(
+        opened.some(([path, flags]) => path === journalFile() && flags === 'r+'),
+        'a group found already written is made durable before it is acknowledged',
+      )
+    })
+
     it('does not move damaged snapshots aside when the write is refused', async () => {
       writeFileSync(join(dir, 'state.json'), 'garbage')
       const store = openStore({ dataDir: dir, clock: clock() })
