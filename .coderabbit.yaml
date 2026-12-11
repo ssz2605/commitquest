@@ -1,0 +1,96 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit configuration for CommitQuest.
+#
+# The rules live in docs/PRD.md (normative) and AGENTS.md (contributors). This file points the
+# reviewer at them and says what to prioritise; it does not restate every rule.
+
+language: en-US
+tone_instructions: >-
+  Be brief and precise. Report only problems you can verify in the code, each with the file,
+  a concrete failing scenario and the requirement it breaks. No praise or filler.
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  review_status: true
+  path_filters:
+    - "!package-lock.json"
+
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    auto_pause_after_reviewed_commits: 0
+
+  path_instructions:
+    # ---------------------------------------------------------------------------------------------
+    # The whole repository
+    # ---------------------------------------------------------------------------------------------
+    - path: "**"
+      instructions: |
+        CommitQuest is a local-first CLI that turns a developer's GitHub activity into an RPG
+        character (XP, levels, streaks, quests, loot, battles). There is no server and no telemetry.
+        JavaScript (ES modules), Node 22+, JSDoc types, no build step. docs/PRD.md is the normative
+        spec and AGENTS.md holds the contributor rules. When code and the PRD disagree, say so and
+        cite the PRD section.
+
+        What exists on main today: game content (data/** and its schemas in data/schemas/), the
+        content loader and its validation (src/content-loader.js, scripts/validate.js), a GitHub
+        events helper (src/github.js), the bin entry (src/index.js, still a placeholder) and
+        node:test tests (test/). The game engine and the CLI/UI are being added by open PRs, so some
+        paths named in this file do not exist on main yet. Do not flag references to them as dead.
+
+        Intended layout (see "Where things go" in AGENTS.md). Dependencies point one way:
+        CLI/UI -> engine entry -> sync -> (domain, ingest, store) -> shared. Nothing imports upward.
+          src/shared/            contracts both sides use (DTOs, Engine interface, errors, enums)
+          src/engine/index.js    createEngine(), the only door into the engine
+          src/engine/domain/     pure game rules
+          src/engine/ingest/     GitHub adapter, auth, error mapping, ETag cache
+          src/engine/store/      journal, snapshot, lock, migrations; the only writer of the data folder
+          src/engine/sync/       orchestration: fetch, normalize, plan, one store write
+          src/engine/testing/    fake engine, fake GitHub, contract suite
+          src/cli/, src/ui/      commands and rendering (the CLI/UI side)
+
+        Sync flow to protect: auth (GITHUB_TOKEN, keychain, gh auth token, then a prompt only in an
+        interactive terminal; with --json or no TTY nothing prompts and a missing token fails with
+        CQ_AUTH_MISSING and a fix hint), then fetch from GitHub (ETag, at most 3 pages) BEFORE taking
+        the lock, then normalize. Under the lock: skip ids already in the journal, sort by
+        (occurredAt, id), award XP using the streak as of each activity's own date, resolve one
+        battle per merged PR. Then one durable append (activities first, then awards and battles) and
+        an atomic snapshot. The durable append is the commit point: a network error, a rate limit or
+        a cancel before it must leave local state unchanged; a stop after it is recovered by
+        replaying the journal tail on the next run, with no partial awards.
+
+        Concurrency and idempotency rules:
+          - Activities processed together give the same output in any arrival order; sort them by
+            (occurredAt as an instant, id). Other ordered data, such as content files, has its own rule.
+          - Every stored fact has a stable id derived from its source; writing an existing id is a no-op.
+          - A cache or cursor (an ETag, a "last seen" marker) advances only after the data it covers
+            is durably stored, so a cancel after the fetch cannot make the next run skip events that
+            were never saved.
+          - Awards are immutable and store their base XP, multiplier and rulesVersion; history is
+            never recomputed when rules change.
+          - How a late (backdated) activity should reconcile with immutable awards is an open
+            question for the maintainers. Do not report the current behaviour as a bug unless it
+            contradicts a decided rule; raise it as a question.
+          - Every read-modify-write of the data folder runs inside the store transaction with the
+            lock held. The caller is never trusted to prevent duplicates.
+          - Streaks and daily caps use local calendar dates computed with an explicit time zone;
+            timestamps carry a UTC offset.
+
+        Review priorities, in order:
+          1. Correctness against the PRD (formulas, tables, exclusions such as bots and merge commits).
+          2. Data integrity: idempotency, concurrency, crash safety, ordering.
+          3. Boundary and contract violations (see the path rules below).
+          4. Security and privacy: tokens never logged, stored or printed; private activity is opt-in.
+          5. Test quality: would the test fail if the behaviour broke? Are failure paths covered?
+        Style matters least. The repo uses no semicolons and prefers const (CONTRIBUTING.md); mention
+        a violation once, briefly, and do not spend review effort on formatting.
+
+        Direction: the CLI is the first stage of the project. The planned next stage is an online
+        battle platform. That is NOT a current requirement and the PRD scope is unchanged (it lists
+        multiplayer, leaderboards and social features as v1.0 non-goals). When reviewing
+        architecture, favour clear boundaries, stable additive contracts, deterministic and testable
+        domain logic (a battle outcome as a pure function of explicit inputs: seed, both sides' data
+        and rules version), safe concurrency and idempotency, outside systems behind injected
+        interfaces, one implementation of each rule, and a stable account id beside the username.
