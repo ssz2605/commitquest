@@ -78,8 +78,13 @@ tests must match the fixture.
   | Backfill XP | `award:backfill:day:<local date>`, `award:backfill:summary` |
   | Buff | `buff:<id>` |
   | Manual adjustment | `adj:<id>` |
+  | Late-activity XP correction | `award-adj:<award id>:<new multiplier>` |
 
-- Equip and unequip are state changes, not facts: their id is `equip:<seq>` and they are never deduplicated.
+- Equip and unequip are state changes, not facts. The caller gives each operation its own id, `equip:<op id>`,
+  so a retried equip is skipped instead of undoing a later unequip; without one the store assigns
+  `equip:<seq>`, which is never deduplicated. Seq-shaped ids (`equip:<digits>`) are reserved for the store.
+- Replacing `character`, `streak` or `coverage` is journaled as a `state_set` entry (`set:<seq>`) in the same
+  write group as the facts it goes with, so a crash after the append replays it too.
 
 *Rationale:* ids taken from the source make retries and repeated syncs idempotent without trusting the caller.
 *Impact:* #38 (store), #33, #37, #40, #31.
