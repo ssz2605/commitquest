@@ -705,6 +705,44 @@ describe('private history in a public-only run', () => {
     assert.equal(corrections(), 1, 'with the opt-in the private award is corrected as before')
   })
 
+  it('catches up a skipped private correction on an opted-in run with nothing new', async () => {
+    const store = memoryStore()
+    await sync([{ ...push(5, '2026-12-06T10:00:00Z', { id: 207 }), visibility: 'private' }], store, {
+      includePrivate: true,
+    })
+    const corrections = () => store.journal.filter((e) => e.type === 'xp_correction').length
+    await sync([push(1, '2026-12-05T10:00:00Z', { id: 208 })], store)
+    assert.equal(corrections(), 0, 'skipped without the opt-in')
+    await runSync({
+      client: fakeClient([], { notModified: true }),
+      store,
+      username: USER,
+      clock,
+      includePrivate: true,
+    })
+    assert.equal(corrections(), 1, 'a 304 with the opt-in still catches up')
+  })
+
+  it('labels a merge private for the resolver when its private copy is what allows it', async () => {
+    const store = memoryStore()
+    const bare = ev(
+      'PullRequestEvent',
+      { action: 'closed', number: 23, title: 'PR 23', merged: true },
+      '2026-12-06T10:00:00Z',
+      { id: 209 },
+    )
+    await sync([bare], store)
+    const privateCopy = { ...prMerged(23, '2026-12-06T10:00:00Z', { id: 209 }), visibility: 'private' }
+    await sync([privateCopy], store, { includePrivate: true, resolveBattle: () => null })
+    const seen = []
+    const resolveBattle = (a) => {
+      seen.push(a.payload.repository.private)
+      return { outcome: 'win', seed: 1 }
+    }
+    await sync([], store, { includePrivate: true, resolveBattle })
+    assert.deepEqual(seen, [true], 'an opted-in retry from the saved identity keeps the private label')
+  })
+
   it('does not count a refused private activity as a duplicate', async () => {
     const store = memoryStore()
     const privatePush = { ...push(1, '2026-12-06T10:00:00Z', { id: 206 }), visibility: 'private' }

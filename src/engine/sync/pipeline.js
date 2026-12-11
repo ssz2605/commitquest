@@ -81,7 +81,8 @@ function historyFrom(journal, batch) {
  * @param {import('./rules.js').AwardRules} rules @param {Set<string>} known
  */
 function planCorrections(journal, fresh, rules, known, includePrivate) {
-  if (!fresh.length) return []
+  // With the opt-in, corrections a public-only run had to skip catch up even when nothing new arrives.
+  if (!fresh.length && !includePrivate) return []
   const history = historyFrom(journal, fresh)
   /** @type {Map<string, JournalEntry['payload']>} */
   const activities = new Map(journal.filter((e) => e.type === 'activity').map((e) => [e.id, e.payload]))
@@ -215,7 +216,12 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
     // Details merge field by field: a newer copy adds what it knows, and a sparse one (nulls) hides nothing.
     const details = { ...recorded.payload.details }
     for (const [key, value] of Object.entries(copy?.payload.details ?? {})) if (value != null) details[key] = value
-    planBattle({ ...recorded, payload: { ...recorded.payload, details: { ...details, prNodeId: nodeId ?? null } } })
+    // The opt-in allows processing a private merge, not relabeling it: the resolver sees the effective label.
+    const repository = { ...recorded.payload.repository, private: Boolean(isPrivate) }
+    planBattle({
+      ...recorded,
+      payload: { ...recorded.payload, repository, details: { ...details, prNodeId: nodeId ?? null } },
+    })
   }
   for (const activity of fresh) {
     entries.push({ type: 'activity', id: activity.id, payload: activity.payload })
@@ -322,8 +328,10 @@ export async function runSync({
   let plan = null
   /** @type {{ appended: JournalEntry[], skipped: string[] }} */
   let written = { appended: [], skipped: [] }
-  // With a resolver, a run also settles battles for merges recorded earlier without one.
-  if (activities.length || resolveBattle) {
+  // With a resolver, a run also settles battles for merges recorded earlier without one; with the private opt-in,
+  // it also catches up corrections an earlier public-only run skipped.
+  const planning = activities.length > 0 || Boolean(resolveBattle) || includePrivate
+  if (planning) {
     written = await store.transaction(() => {
       checkCancelled(signal)
       plan = planEntries(activities, store.entries(), { rules, resolveBattle, includePrivate })
@@ -343,7 +351,7 @@ export async function runSync({
   const corrections = (p?.corrections ?? []).filter((c) => appendedIds.has(c.id))
   const newActivities = (p?.fresh ?? []).filter((a) => appendedIds.has(a.id))
 
-  if (!activities.length && !resolveBattle) {
+  if (!planning) {
     report({ phase: 'save', message: 'Nothing to save', percent: 90 })
     // No transaction ran, so nothing has committed: an abort raised at normalize or save still cancels (FR-SYNC-8).
     checkCancelled(signal)
