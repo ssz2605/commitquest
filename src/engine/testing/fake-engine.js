@@ -250,10 +250,18 @@ export function createFakeEngine(options = {}) {
   const method =
     (body) =>
     async (...args) => {
+      // Where the call came from is decided now, before any latency: a write started from a progress callback is
+      // refused even if it would only run after the outer call has finished.
+      const fromCallback = callingBack;
       if (latencyMs > 0) await new Promise((resolve) => setTimeout(resolve, latencyMs));
       const injected = failures.shift();
       if (injected) throw fail(injected.code, injected.message, injected);
-      return copy(body(...args));
+      startedInCallback = fromCallback;
+      try {
+        return copy(body(...args));
+      } finally {
+        startedInCallback = false;
+      }
     };
 
   function requireGame() {
@@ -267,8 +275,10 @@ export function createFakeEngine(options = {}) {
   // True while caller code (`onProgress`) runs inside init or sync. A write from that callback is refused, as
   // another process would be, so a later rollback can never erase a write the caller saw succeed.
   let callingBack = false;
+  /** True while running a call that was started from inside a callback. */
+  let startedInCallback = false;
   function requireUnlocked() {
-    if (locked || callingBack) throw lockedError();
+    if (locked || callingBack || startedInCallback) throw lockedError();
   }
 
   let busy = false;

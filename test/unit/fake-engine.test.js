@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { EXIT_CODES } from '../../src/shared/errors.js';
+import { CommitQuestError, EXIT_CODES } from '../../src/shared/errors.js';
 import { createEngine } from '../../src/engine/index.js';
 import { runEngineContract, assertRejectsWith, assertShape } from '../../src/engine/testing/contract.js';
 import { createFakeEngine } from '../../src/engine/testing/fake-engine.js';
@@ -70,6 +70,33 @@ describe('fake engine', () => {
       },
     });
     await assertRejectsWith(/** @type {Promise<unknown>} */ (inner), 'CQ_LOCKED');
+  });
+
+  it('refuses a write started from a callback even when it would run after a delay', async () => {
+    const engine = createFakeEngine({ latencyMs: 1 });
+    const before = (await engine.getConfig()).backfill.days;
+    /** @type {Promise<unknown> | undefined} */
+    let inner;
+    await assertRejectsWith(
+      engine.sync({
+        onProgress: (p) => {
+          if (p.phase === 'normalize') inner = engine.updateConfig({ backfill: { days: 10 } });
+          if (p.phase === 'save') throw new CommitQuestError('CQ_CANCELLED', 'Cancelled by the caller.');
+        },
+      }),
+      'CQ_CANCELLED',
+    );
+    await assertRejectsWith(/** @type {Promise<unknown>} */ (inner), 'CQ_LOCKED');
+    assert.equal((await engine.getConfig()).backfill.days, before);
+    const reads = createFakeEngine({ latencyMs: 1 });
+    /** @type {Promise<unknown> | undefined} */
+    let read;
+    await reads.sync({
+      onProgress: (p) => {
+        if (p.phase === 'normalize') read = reads.getConfig();
+      },
+    });
+    assert.ok(await read, 'reads from a callback still work');
   });
 
   it('turns an ordinary error from a progress callback into a CommitQuestError and keeps no state', async () => {
