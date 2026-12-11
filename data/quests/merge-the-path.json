@@ -4,5 +4,6 @@
   "description": "Merge a reviewed pull request and deliver the change.",
   "xp_reward": 50,
   "prerequisites": ["welcome-a-review"],
-  "period": "weekly"
+  "period": "weekly",
+  "goal": { "counter": "prs_merged", "count": 1 }
 }

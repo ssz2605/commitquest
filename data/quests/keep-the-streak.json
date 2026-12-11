@@ -3,5 +3,6 @@
   "name": "Keep the Streak",
   "description": "Make at least one commit on three consecutive days.",
   "xp_reward": 45,
-  "period": "weekly"
+  "period": "weekly",
+  "goal": { "counter": "consecutive_days", "count": 3 }
 }
