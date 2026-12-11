@@ -157,7 +157,7 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
   /** Issues whose closure already earned XP. */
   const closedIssues = new Set();
   for (const e of journal) {
-    const key = e.type === 'activity' ? issueKey(e.payload) : null;
+    const key = e.type === 'activity' ? issueKey(/** @type {any} */ (e.payload)) : null;
     if (key && known.has(`award:${e.id}:issue_closed`)) closedIssues.add(key);
   }
   /** @param {{ id: string, payload: NormalizedActivity['payload'] }} activity */
