@@ -21,7 +21,6 @@
  * Before the append, the writer checks that it still owns the lock, so a
  * transaction that outlived its lock writes nothing.
  */
-import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { dirname, join } from 'node:path'
@@ -49,7 +48,7 @@ export { STALE_LOCK_MS } from './lock.js'
  *   quarantined: string[],
  *   migratedFrom: number[],
  * }} Recovery
- * `setId` is the caller's stable operation id, needed only for a `set` written without facts.
+ * `setId` is the caller's stable operation id for a `set`: made once per change, reused only to retry it.
  * @typedef {{ entries?: NewEntry[], set?: { character?: object, streak?: object, coverage?: object },
  *   setId?: string }} WritePlan
  */
@@ -153,7 +152,11 @@ export function openStore({
     return { state: foldEntries(entries, /** @type {StoreState} */ (base)), recovery }
   }
 
-  /** Load the current state. Read-only: it takes no lock and never changes the data folder. */
+  /**
+   * Load the current state. Read-only: it takes no lock and never changes the data folder. Because it takes no
+   * lock, it can see a write whose fsync has not finished; if that fsync then fails, the write is cut back off
+   * and the next load no longer shows it. Use it to display state, and decide what to write inside a transaction.
+   */
   const load = () => readState()
 
   /**
@@ -187,18 +190,13 @@ export function openStore({
       // replays it too instead of keeping the old character, streak or coverage.
       const planned = [...(plan.entries ?? [])]
       if (Object.keys(set).length) {
-        // A stable id, never a counter. The caller's operation id when it gives one. Otherwise one built from the
-        // facts' ids and the values: retrying the same plan skips the set with its facts instead of replaying it
-        // over a newer one, while a new value sent beside facts the journal already has is still saved.
-        const factIds = [...new Set(planned.map((e) => e?.id).filter((id) => typeof id === 'string'))].sort()
-        let id
-        if (typeof plan.setId === 'string' && plan.setId) id = `set:op:${plan.setId}`
-        else if (factIds.length) {
-          const digest = createHash('sha256')
-            .update(JSON.stringify([factIds, json]))
-            .digest('hex')
-          id = `set:facts:${digest.slice(0, 24)}`
-        } else throw refuse('a set without facts needs a setId, the stable id of the operation.')
+        // A stable id, never a counter, and never derived from the values: the caller's operation id, made once
+        // per change and reused only to retry it. Values can't identify a change (A, then B, then A again must
+        // all apply), and a retry of an older change is skipped instead of replayed over a newer one.
+        if (typeof plan.setId !== 'string' || !plan.setId) {
+          throw refuse('a set needs a setId, the stable id of the operation, reused only when retrying it.')
+        }
+        const id = `set:op:${plan.setId}`
         planned.push({ type: 'state_set', id, payload: { values: json } })
       }
       const { entries: appended, skipped } = journal.prepare(planned)

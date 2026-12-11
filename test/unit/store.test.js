@@ -558,7 +558,7 @@ describe('store: review fixes', () => {
           },
         },
       })
-      await assert.rejects(crashing.write(pushEvent(1), { streak: { currentDays: 4 } }), /killed/)
+      await assert.rejects(crashing.write(pushEvent(1), { streak: { currentDays: 4 } }, 'op-1'), /killed/)
       const { state } = openStore({ dataDir: dir, clock }).load()
       assert.deepEqual(state.streak, { currentDays: 4 })
       assert.equal(state.xp.total, 10)
@@ -566,25 +566,22 @@ describe('store: review fixes', () => {
 
     it('a retried write never replays its set over a newer one', async () => {
       const store = openStore({ dataDir: dir, clock: clock() })
-      await store.write(pushEvent(1), { streak: { currentDays: 1 } })
-      await store.write(pushEvent(2), { streak: { currentDays: 2 } })
-      const retry = await store.write(pushEvent(1), { streak: { currentDays: 1 } })
+      await store.write(pushEvent(1), { streak: { currentDays: 1 } }, 'op-1')
+      await store.write(pushEvent(2), { streak: { currentDays: 2 } }, 'op-2')
+      const retry = await store.write(pushEvent(1), { streak: { currentDays: 1 } }, 'op-1')
       assert.equal(retry.appended.length, 0, 'the facts and their set are all skipped')
       assert.deepEqual(store.load().state.streak, { currentDays: 2 })
       await store.write([], { streak: { currentDays: 3 } }, 'op-3')
       await store.write([], { streak: { currentDays: 3 } }, 'op-3')
-      await assert.rejects(
-        store.write([], { streak: { currentDays: 4 } }),
-        conflict,
-        'a lone set needs an operation id',
-      )
+      await assert.rejects(store.write([], { streak: { currentDays: 4 } }), conflict, 'a set needs an operation id')
+      await assert.rejects(store.write(pushEvent(3), { streak: { currentDays: 4 } }), conflict, 'facts or not')
       assert.deepEqual(store.load().state.streak, { currentDays: 3 })
     })
 
     it('refuses a set that JSON would change, before anything is written', async () => {
       const store = openStore({ dataDir: dir, clock: clock() })
-      await assert.rejects(store.write(pushEvent(1), { character: { id: 1n } }), conflict)
-      await assert.rejects(store.write(pushEvent(1), { character: { when: new Date(0) } }), conflict)
+      await assert.rejects(store.write(pushEvent(1), { character: { id: 1n } }, 'op-1'), conflict)
+      await assert.rejects(store.write(pushEvent(1), { character: { when: new Date(0) } }, 'op-1'), conflict)
       assert.equal(existsSync(journalFile()), false)
     })
 
@@ -598,17 +595,16 @@ describe('store: review fixes', () => {
       assert.equal(store.load().state.xp.total, Number.MAX_SAFE_INTEGER - 10)
     })
 
-    it('saves a new set value sent beside facts it already has, and still skips a retry', async () => {
+    it('applies every new set, even back to an earlier value, and skips only retries', async () => {
       const store = openStore({ dataDir: dir, clock: clock() })
-      await store.write(pushEvent(1), { streak: { currentDays: 1 } })
-      await store.write(pushEvent(1), { streak: { currentDays: 1 } })
-      assert.deepEqual(store.load().state.streak, { currentDays: 1 })
-      await store.write(pushEvent(1), { streak: { currentDays: 5 } })
-      assert.deepEqual(store.load().state.streak, { currentDays: 5 })
-      await store.write([...pushEvent(1), ...pushEvent(1)], { streak: { currentDays: 1 } }, 'op-a')
-      await store.write(pushEvent(2), { streak: { currentDays: 2 } }, 'op-b')
-      await store.write(pushEvent(1), { streak: { currentDays: 1 } }, 'op-a')
-      assert.deepEqual(store.load().state.streak, { currentDays: 2 }, 'a retried operation id is skipped')
+      await store.write(pushEvent(1), { streak: { currentDays: 1, best: 1 } }, 'op-a')
+      await store.write(pushEvent(1), { streak: { currentDays: 2, best: 2 } }, 'op-b')
+      await store.write(pushEvent(1), { streak: { currentDays: 1, best: 1 } }, 'op-c')
+      assert.deepEqual(store.load().state.streak, { currentDays: 1, best: 1 }, 'A, B, then A again')
+      await store.write(pushEvent(2), { streak: { currentDays: 3, best: 3 } }, 'op-d')
+      // A retry of op-b, its values rebuilt with the keys in another order, is still only a retry.
+      await store.write(pushEvent(1), { streak: { best: 2, currentDays: 2 } }, 'op-b')
+      assert.deepEqual(store.load().state.streak, { currentDays: 3, best: 3 })
     })
 
     it('refuses an activity award that names no activity', async () => {
