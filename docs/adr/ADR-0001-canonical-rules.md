@@ -82,6 +82,7 @@ tests must match the fixture.
   | Buff | `buff:<id>` |
   | Manual adjustment | `adj:<id>` |
   | Late-activity XP correction | `award-adj:<award id>:<new multiplier>` |
+  | PR identity learned later | `pr-id:<activity id>` |
 
 - Equip and unequip are state changes, not facts, but each operation still needs a stable id: the caller
   passes `equip:<operation id>`, generated once per user action and reused on retry, so a retried equip is
@@ -91,6 +92,9 @@ tests must match the fixture.
   the facts it goes with, so a crash after the append replays it too. Its id is stable, never a counter:
   `set:facts:<hash of the group's fact ids>` when it goes with facts, so retrying the same write skips it with
   them, and `set:op:<operation id>` from the caller when it stands alone.
+- A merge written before its PR node id was known gets a `pr_identity` entry when a later copy brings the id,
+  whether or not its battle settles in that sync. It changes no state and awards nothing; sync reads it to plan
+  the battle (`battle:<PR node id>`) on any later run.
 
 *Rationale:* ids taken from the source make retries and repeated syncs idempotent without trusting the caller.
 *Impact:* #38 (store), #33, #37, #40, #31.
