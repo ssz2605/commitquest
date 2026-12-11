@@ -26,9 +26,9 @@
  */
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { CommitQuestError } from '../../shared/errors.js'
-import { SETTABLE, STATE_SCHEMA_VERSION, emptyState, foldEntries } from './fold.js'
+import { SETTABLE, STATE_SCHEMA_VERSION, derivedView, emptyState, foldEntries } from './fold.js'
 import { syncDir } from './fsx.js'
 import { createJournal } from './journal.js'
 import { acquireLock } from './lock.js'
@@ -91,6 +91,19 @@ export function openStore({
     // journal (replayed below), never ahead of it.
     const { candidates, damaged } = readSnapshots(dataDir)
     const { entries, truncatedBytes } = journal.read({ repair })
+    /** @type {StoreState | null | undefined} */
+    let rebuilt
+    /** The journal replayed from the start, or null when it can't be. */
+    const rebuild = () => {
+      if (rebuilt !== undefined) return rebuilt
+      try {
+        rebuilt = foldEntries(entries, freshState())
+      } catch (err) {
+        if (/** @type {any} */ (err)?.code !== 'CQ_DATA_CORRUPT') throw err
+        rebuilt = null
+      }
+      return rebuilt
+    }
     /** @type {Recovery} */
     const recovery = { source: 'empty', replayed: 0, truncatedBytes, damaged, quarantined: [], migratedFrom: [] }
 
@@ -122,6 +135,14 @@ export function openStore({
           file: candidate.file,
           problem: `the journal does not replay onto it: ${/** @type {Error} */ (err).message}`,
         })
+        continue
+      }
+      // The journal is the truth: a snapshot whose derived state (XP, items, battles ...) differs from a full
+      // replay is wrong even when it is at the journal's tip, so it is not used. The whole journal was just read,
+      // so replaying it costs little. A journal that cannot be replayed from the start leaves nothing to compare.
+      const truth = rebuild()
+      if (truth && !isDeepStrictEqual(derivedView(folded), derivedView(truth))) {
+        damaged.push({ file: candidate.file, problem: 'its derived state does not match the journal' })
         continue
       }
       if (applied.length && repair) {
@@ -168,7 +189,15 @@ export function openStore({
    */
   async function transaction(fn) {
     const createdDir = mkdirSync(dataDir, { recursive: true })
-    if (createdDir) syncDir(dirname(createdDir))
+    // Every directory this created must be linked durably into its parent, not just the first one: otherwise a
+    // power loss can leave the journal and snapshot unreachable. The data folder itself is synced when the
+    // journal file is created in it.
+    if (createdDir) {
+      for (let dir = resolve(dataDir); ; dir = dirname(dir)) {
+        syncDir(dirname(dir))
+        if (dir === resolve(createdDir) || dirname(dir) === dir) break
+      }
+    }
     const release = acquireLock(dataDir, { clock, staleMs: staleLockMs })
     try {
       const { state, recovery } = readState()

@@ -1057,24 +1057,101 @@ describe('store: review fixes', () => {
       const store = openStore({ dataDir: dir, clock: clock() })
       await store.write(pushEvent(1))
       const realOpen = fs.openSync
-      const opened = []
+      const realFsync = fs.fsyncSync
+      const journalFds = new Set()
+      const events = []
       mock.method(fs, 'openSync', (path, flags, ...rest) => {
-        opened.push([String(path), flags])
-        return realOpen(path, flags, ...rest)
+        const fd = realOpen(path, flags, ...rest)
+        if (String(path) === journalFile()) journalFds.add(fd)
+        return fd
+      })
+      const realClose = fs.closeSync
+      mock.method(fs, 'closeSync', (fd) => {
+        journalFds.delete(fd) // descriptor numbers are reused once closed
+        return realClose(fd)
+      })
+      mock.method(fs, 'fsyncSync', (fd) => {
+        if (journalFds.has(fd)) events.push('journal synced')
+        return realFsync(fd)
       })
       syncBuiltinESMExports()
       try {
         const retry = await store.write(pushEvent(1))
+        events.push('acknowledged')
         assert.equal(retry.appended.length, 0)
       } finally {
         mock.restoreAll()
         syncBuiltinESMExports()
       }
-      assert.ok(
-        opened.some(([path, flags]) => path === journalFile() && flags === 'r+'),
-        'a group found already written is made durable before it is acknowledged',
+      assert.deepEqual(events, ['journal synced', 'acknowledged'])
+    })
+
+    it('a journal that cannot be synced fails the write with a typed error', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() })
+      await store.write(pushEvent(1))
+      const realOpen = fs.openSync
+      const realFsync = fs.fsyncSync
+      const journalFds = new Set()
+      mock.method(fs, 'openSync', (path, flags, ...rest) => {
+        const fd = realOpen(path, flags, ...rest)
+        if (String(path) === journalFile()) journalFds.add(fd)
+        return fd
+      })
+      const realClose = fs.closeSync
+      mock.method(fs, 'closeSync', (fd) => {
+        journalFds.delete(fd) // descriptor numbers are reused once closed
+        return realClose(fd)
+      })
+      mock.method(fs, 'fsyncSync', (fd) => {
+        if (journalFds.has(fd)) throw Object.assign(new Error('EIO'), { code: 'EIO' })
+        return realFsync(fd)
+      })
+      syncBuiltinESMExports()
+      try {
+        await assert.rejects(store.write(pushEvent(1)), (e) => e.code === 'CQ_UNKNOWN' && Boolean(e.hint))
+      } finally {
+        mock.restoreAll()
+        syncBuiltinESMExports()
+      }
+    })
+
+    it('does not trust a snapshot at the journal tip whose totals differ from the journal', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() })
+      await store.write(pushEvent(1))
+      const snap = snapshotOnDisk()
+      writeFileSync(join(dir, 'state.json'), JSON.stringify({ ...snap, xp: { ...snap.xp, total: 999 } }))
+      rmSync(join(dir, 'state.json.bak'), { force: true })
+      const { state, recovery } = openStore({ dataDir: dir, clock: clock() }).load()
+      assert.equal(state.xp.total, 10)
+      assert.equal(recovery.source, 'journal')
+      assert.deepEqual(
+        recovery.damaged.map((d) => d.file),
+        ['state.json'],
       )
     })
+
+    it(
+      'syncs every directory a first save creates',
+      { skip: process.platform === 'win32' && 'Windows has no directory fsync' },
+      async () => {
+        const dataDir = join(dir, 'a', 'b', 'c')
+        const realOpen = fs.openSync
+        const opened = []
+        mock.method(fs, 'openSync', (path, flags, ...rest) => {
+          if (flags === 'r') opened.push(String(path))
+          return realOpen(path, flags, ...rest)
+        })
+        syncBuiltinESMExports()
+        try {
+          await openStore({ dataDir, clock: clock() }).write(pushEvent(1))
+        } finally {
+          mock.restoreAll()
+          syncBuiltinESMExports()
+        }
+        for (const d of [dir, join(dir, 'a'), join(dir, 'a', 'b'), dataDir])
+          assert.ok(opened.includes(d), `${d} synced`)
+      },
+    )
 
     it('does not move damaged snapshots aside when the write is refused', async () => {
       writeFileSync(join(dir, 'state.json'), 'garbage')

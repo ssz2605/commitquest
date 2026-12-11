@@ -355,11 +355,19 @@ export function createJournal({ dir, clock = { now: () => new Date() } }) {
   /** fsync the newest journal file, so what a read found there is durable before a write relies on it. */
   function syncNewest() {
     if (!lastFile || !existsSync(join(dir, lastFile))) return
-    const fd = openSync(join(dir, lastFile), 'r+')
     try {
-      fsyncSync(fd)
-    } finally {
-      closeSync(fd)
+      const fd = openSync(join(dir, lastFile), 'r+')
+      try {
+        fsyncSync(fd)
+      } finally {
+        closeSync(fd)
+      }
+    } catch (err) {
+      throw new CommitQuestError('CQ_UNKNOWN', 'The journal could not be synced to disk, so nothing was saved.', {
+        hint: 'Check that the disk is healthy and has space, then run the command again.',
+        cause: err,
+        details: { file: lastFile },
+      })
     }
   }
 
