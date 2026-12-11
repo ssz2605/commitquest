@@ -28,7 +28,7 @@ import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { dirname, join, resolve } from 'node:path'
 import { CommitQuestError } from '../../shared/errors.js'
-import { SETTABLE, STATE_SCHEMA_VERSION, derivedView, emptyState, foldEntries } from './fold.js'
+import { SETTABLE, STATE_SCHEMA_VERSION, emptyState, foldEntries } from './fold.js'
 import { syncDir } from './fsx.js'
 import { createJournal } from './journal.js'
 import { acquireLock } from './lock.js'
@@ -91,6 +91,17 @@ export function openStore({
     // journal (replayed below), never ahead of it.
     const { candidates, damaged } = readSnapshots(dataDir)
     const { entries, truncatedBytes } = journal.read({ repair })
+    /** Settable fields the journal has written: only those can be checked against it. */
+    const setKeys = [
+      ...new Set(entries.flatMap((e) => (e.type === 'state_set' ? Object.keys(e.payload.values ?? {}) : []))),
+    ]
+    /** @param {StoreState} s */
+    const journalOwned = (s) => ({
+      xp: s.xp.total,
+      counters: s.counters,
+      battles: s.battles.counters,
+      set: Object.fromEntries(setKeys.map((k) => [k, /** @type {any} */ (s)[k] ?? null])),
+    })
     /** @type {StoreState | null | undefined} */
     let rebuilt
     /** The journal replayed from the start, or null when it can't be. */
@@ -137,12 +148,13 @@ export function openStore({
         })
         continue
       }
-      // The journal is the truth: a snapshot whose derived state (XP, items, battles ...) differs from a full
-      // replay is wrong even when it is at the journal's tip, so it is not used. The whole journal was just read,
-      // so replaying it costs little. A journal that cannot be replayed from the start leaves nothing to compare.
+      // The journal is the truth for what it alone decides: XP, the counters, and any character, streak or
+      // coverage it has set. A snapshot that disagrees there is wrong even at the journal's tip, so it is not used.
+      // Shapes a migration adds (a field on items, say) are not compared: a replay doesn't migrate what it
+      // re-creates, so they would differ on a valid snapshot. A journal that can't replay leaves nothing to compare.
       const truth = rebuild()
-      if (truth && !isDeepStrictEqual(derivedView(folded), derivedView(truth))) {
-        damaged.push({ file: candidate.file, problem: 'its derived state does not match the journal' })
+      if (truth && !isDeepStrictEqual(journalOwned(folded), journalOwned(truth))) {
+        damaged.push({ file: candidate.file, problem: 'it does not match the journal' })
         continue
       }
       if (applied.length && repair) {
@@ -193,9 +205,16 @@ export function openStore({
     // power loss can leave the journal and snapshot unreachable. The data folder itself is synced when the
     // journal file is created in it.
     if (createdDir) {
-      for (let dir = resolve(dataDir); ; dir = dirname(dir)) {
-        syncDir(dirname(dir))
-        if (dir === resolve(createdDir) || dirname(dir) === dir) break
+      try {
+        for (let dir = resolve(dataDir); ; dir = dirname(dir)) {
+          syncDir(dirname(dir))
+          if (dir === resolve(createdDir) || dirname(dir) === dir) break
+        }
+      } catch (err) {
+        throw new CommitQuestError('CQ_UNKNOWN', 'The data folder could not be synced to disk, so nothing was saved.', {
+          hint: 'Check that the disk is healthy and the folder is writable, then run the command again.',
+          cause: err,
+        })
       }
     }
     const release = acquireLock(dataDir, { clock, staleMs: staleLockMs })

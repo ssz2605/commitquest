@@ -138,7 +138,23 @@ export function appendDurable(file, data) {
   } finally {
     closeSync(fd)
   }
-  if (created) syncDir(dirname(file))
+  // The bytes are durable, but a new file is only reachable once its directory entry is: if that sync fails,
+  // whether the write was kept is unknown (the next write syncs the directory again before relying on it).
+  if (created) {
+    try {
+      syncDir(dirname(file))
+    } catch (err) {
+      throw new CommitQuestError(
+        'CQ_UNKNOWN',
+        'A save was written but its folder could not be synced, so it may or may not have been kept.',
+        {
+          hint: 'Run the command again: the next run checks the journal and keeps whatever was saved.',
+          cause: err,
+          details: { file: basename(file) },
+        },
+      )
+    }
+  }
 }
 
 /**

@@ -1139,28 +1139,100 @@ describe('store: review fixes', () => {
       )
     })
 
-    it(
-      'syncs every directory a first save creates',
-      { skip: process.platform === 'win32' && 'Windows has no directory fsync' },
-      async () => {
-        const dataDir = join(dir, 'a', 'b', 'c')
-        const realOpen = fs.openSync
-        const opened = []
-        mock.method(fs, 'openSync', (path, flags, ...rest) => {
-          if (flags === 'r') opened.push(String(path))
-          return realOpen(path, flags, ...rest)
-        })
-        syncBuiltinESMExports()
-        try {
-          await openStore({ dataDir, clock: clock() }).write(pushEvent(1))
-        } finally {
-          mock.restoreAll()
-          syncBuiltinESMExports()
-        }
-        for (const d of [dir, join(dir, 'a'), join(dir, 'a', 'b'), dataDir])
-          assert.ok(opened.includes(d), `${d} synced`)
-      },
-    )
+    it('keeps a valid snapshot that a migration reshaped', async () => {
+      await openStore({ dataDir: dir, clock: clock() }).write([
+        { type: 'item_grant', id: 'item:a', payload: { itemId: 'gem', quantity: 1 } },
+      ])
+      const addRarity = {
+        from: 1,
+        to: 2,
+        migrate: (s) => ({
+          ...s,
+          schemaVersion: 2,
+          inventory: { ...s.inventory, items: s.inventory.items.map((i) => ({ ...i, rarity: 'common' })) },
+        }),
+      }
+      const { state, recovery } = openStore({ dataDir: dir, migrations: [addRarity], schemaVersion: 2 }).load()
+      assert.equal(recovery.source, 'snapshot')
+      assert.deepEqual(recovery.damaged, [])
+      assert.equal(state.inventory.items[0].rarity, 'common')
+    })
+
+    it('does not trust a snapshot whose journaled streak differs from the journal', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() })
+      await store.write(pushEvent(1), { streak: { currentDays: 3 } }, 'op-1')
+      const snap = snapshotOnDisk()
+      writeFileSync(join(dir, 'state.json'), JSON.stringify({ ...snap, streak: { currentDays: 99 } }))
+      rmSync(join(dir, 'state.json.bak'), { force: true })
+      const { state, recovery } = openStore({ dataDir: dir, clock: clock() }).load()
+      assert.deepEqual(state.streak, { currentDays: 3 })
+      assert.equal(recovery.source, 'journal')
+    })
+
+    /** Records which paths reach fsync while open, tracking descriptors from open to close. */
+    const trackSyncs = (failOn) => {
+      const realOpen = fs.openSync
+      const realFsync = fs.fsyncSync
+      const realClose = fs.closeSync
+      const open = new Map()
+      const synced = []
+      mock.method(fs, 'openSync', (path, flags, ...rest) => {
+        const fd = realOpen(path, flags, ...rest)
+        open.set(fd, String(path))
+        return fd
+      })
+      mock.method(fs, 'fsyncSync', (fd) => {
+        const path = open.get(fd)
+        if (failOn && path === failOn) throw Object.assign(new Error('EIO'), { code: 'EIO' })
+        synced.push(path)
+        return realFsync(fd)
+      })
+      mock.method(fs, 'closeSync', (fd) => {
+        open.delete(fd)
+        return realClose(fd)
+      })
+      syncBuiltinESMExports()
+      return synced
+    }
+    const untrack = () => {
+      mock.restoreAll()
+      syncBuiltinESMExports()
+    }
+    const posixOnly = { skip: process.platform === 'win32' && 'Windows has no directory fsync' }
+
+    it('syncs every directory a first save creates', posixOnly, async () => {
+      const dataDir = join(dir, 'a', 'b', 'c')
+      const synced = trackSyncs()
+      try {
+        await openStore({ dataDir, clock: clock() }).write(pushEvent(1))
+      } finally {
+        untrack()
+      }
+      for (const d of [dir, join(dir, 'a'), join(dir, 'a', 'b'), dataDir]) assert.ok(synced.includes(d), `${d} synced`)
+    })
+
+    it('a parent directory that cannot be synced fails the first save with a typed error', posixOnly, async () => {
+      const dataDir = join(dir, 'a', 'b')
+      trackSyncs(join(dir, 'a'))
+      try {
+        await assert.rejects(openStore({ dataDir, clock: clock() }).write(pushEvent(1)), (e) => e.code === 'CQ_UNKNOWN')
+      } finally {
+        untrack()
+      }
+    })
+
+    it('a new journal file whose folder cannot be synced is an unknown outcome', posixOnly, async () => {
+      const store = openStore({ dataDir: dir, clock: clock() }) // the folder exists, the journal file doesn't
+      trackSyncs(dir)
+      try {
+        await assert.rejects(
+          store.write(pushEvent(1)),
+          (e) => e.code === 'CQ_UNKNOWN' && /may or may not/.test(e.message),
+        )
+      } finally {
+        untrack()
+      }
+    })
 
     it('does not move damaged snapshots aside when the write is refused', async () => {
       writeFileSync(join(dir, 'state.json'), 'garbage')

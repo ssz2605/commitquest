@@ -30,7 +30,7 @@
 import { closeSync, existsSync, fsyncSync, ftruncateSync, openSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CommitQuestError } from '../../shared/errors.js'
-import { appendDurable } from './fsx.js'
+import { appendDurable, syncDir } from './fsx.js'
 
 export const JOURNAL_SCHEMA_VERSION = 1
 const FILE_PATTERN = /^journal-(\d{4})-(\d{2})\.jsonl$/
@@ -368,6 +368,8 @@ export function createJournal({ dir, clock = { now: () => new Date() } }) {
       } finally {
         closeSync(fd)
       }
+      // The file's link too: an earlier write may have failed after its bytes but before its directory synced.
+      syncDir(dir)
     } catch (err) {
       throw new CommitQuestError('CQ_UNKNOWN', 'The journal could not be synced to disk, so nothing was saved.', {
         hint: 'Check that the disk is healthy and has space, then run the command again.',
