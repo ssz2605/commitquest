@@ -1,5 +1,10 @@
 # CommitQuest — CLI Implementation Notes (Person B)
 
+> **Superseded for the terminal UX (2026-12-06).** The CLI was rebuilt to the Person B UX spec: spec command set,
+> `src/core-contract.js` + mock core, screens in `src/screens`, design system in `src/ui`, tests in `test/`.
+> Engine mapping and contract gaps now live in [`../contract-requests.md`](../contract-requests.md); manual QA in
+> [`../cli-qa.md`](../cli-qa.md). The sections below describe the earlier Engine-based foundation and are kept for history.
+
 > Status of Person B's track against `IMPLEMENTATION_ROADMAP.md`, the contract gaps found while implementing,
 > what is blocked on Person A, and the ready-to-start UX plan. Authoritative contracts remain
 > `architecture/MODULE_CONTRACTS.md` and `architecture/DATA_MODELS.md`; this file records the current state of the code.

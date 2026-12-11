@@ -3,29 +3,32 @@
   "version": "0.1.0",
   "description": "An RPG powered by your real GitHub activity",
   "type": "module",
-  "main": "src/index.js",
+  "main": "src/cli/program.js",
   "bin": {
-    "commitquest": "src/index.js"
+    "commitquest": "bin/commitquest.js"
   },
   "engines": {
     "node": ">=22"
   },
   "files": [
+    "bin",
     "src",
     "data",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "start": "node src/index.js",
+    "start": "node bin/commitquest.js",
     "validate": "node scripts/validate.js",
     "lint": "eslint .",
-    "format": "prettier --write src tests eslint.config.js",
-    "format:check": "prettier --check src tests eslint.config.js",
+    "format": "prettier --write bin src test eslint.config.js",
+    "format:check": "prettier --check bin src test eslint.config.js",
     "typecheck": "tsc -p tsconfig.json",
-    "test:unit": "node --test \"tests/unit/**/*.test.js\" \"test/**/*.test.js\"",
-    "test:coverage": "node --test --experimental-test-coverage \"tests/unit/**/*.test.js\" \"test/**/*.test.js\"",
-    "test": "npm run test:unit && npm run validate"
+    "test:unit": "node --test \"test/unit/**/*.test.js\" \"test/*.test.js\"",
+    "test:coverage": "node --test --experimental-test-coverage \"test/**/*.test.js\"",
+    "test": "npm run validate && npm run test:unit && npm run test:cli",
+    "demo": "node bin/commitquest.js demo",
+    "test:cli": "node --test \"test/cli/**/*.test.js\""
   },
   "keywords": [
     "github",
@@ -40,7 +43,9 @@
   },
   "dependencies": {
     "ajv": "^8.17.1",
-    "commander": "^14.0.3"
+    "commander": "^14.0.3",
+    "string-width": "^9.0.0",
+    "strip-ansi": "^7.2.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

@@ -2,7 +2,7 @@ name: CI
 
 # Runs on every push/PR (fixes the former data/**-only trigger; REPOSITORY_AUDIT,
 # INTEGRATION_PLAN §1). No secrets and no network access to GitHub's API are needed:
-# tests use no engine yet.
+# the CLI runs against the deterministic mock core (src/core-mock.js) in tests.
 on:
   push:
     branches: [main]
@@ -34,7 +34,7 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm run typecheck
-      - run: npm test # content validation + unit tests
+      - run: npm test # content validation + unit + CLI tests (spawns bin/commitquest.js)
 
   package:
     name: npm pack contents
@@ -52,9 +52,9 @@ jobs:
           npm pack --dry-run --json > pack.json
           node -e "
             const files = require('./pack.json')[0].files.map(f => f.path);
-            const must = ['src/index.js', 'src/shared/errors.js', 'README.md', 'LICENSE', 'package.json'];
+            const must = ['bin/commitquest.js', 'src/cli/program.js', 'src/core.js', 'README.md', 'LICENSE', 'package.json'];
             const missing = must.filter(m => !files.includes(m));
-            const bad = files.filter(f => /^(tests|docs|\.github)\//.test(f) || /\.env/.test(f));
+            const bad = files.filter(f => /^(test|tests|docs|\.github)\//.test(f) || /\.env/.test(f));
             if (!files.some(f => f.startsWith('data/'))) missing.push('data/**');
             if (missing.length || bad.length) { console.error({ missing, bad }); process.exit(1); }
             console.log(files.length + ' files OK');
