@@ -66,7 +66,8 @@ export function detectClass({ classes, touched, today, previous, aggregateOnly =
       leader,
       scores,
       reason: 'no-evidence',
-      state: { classId: FALLBACK_CLASS, leaderId: null, leaderSince: null },
+      // The fallback is shown, not stored: a first detection on a later call still has to hold for 14 days.
+      state: { classId: prior.classId, leaderId: null, leaderSince: null },
     }
   }
 

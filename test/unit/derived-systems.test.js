@@ -99,6 +99,13 @@ describe('class detection', () => {
     )
   })
 
+  it('a no-evidence call does not store the fallback, so the next detection still waits 14 days', () => {
+    const empty = detectClass({ classes, touched: {}, today })
+    assert.equal(empty.state.classId, null)
+    const next = detectClass({ classes, touched: { '.tsx': 5 }, today, previous: empty.state })
+    assert.deepEqual([next.classId, next.provisional, next.state.classId], ['frontend-knight', true, null])
+  })
+
   it('no evidence in the window gives the ranger even after another class, provisionally', () => {
     const r = detectClass({
       classes,
