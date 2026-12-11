@@ -903,3 +903,49 @@ describe('copies of one event in a batch', () => {
     )
   })
 })
+
+describe('details kept for a pending battle', () => {
+  const needsLines = (a) => (a.payload.details.linesAdded == null ? null : { outcome: 'win', seed: 1 })
+  const merge = (n, id, fields) =>
+    ev(
+      'PullRequestEvent',
+      { action: 'closed', number: n, title: `PR ${n}`, merged: true, ...fields },
+      '2026-12-06T10:00:00Z',
+      {
+        id,
+      },
+    )
+  const settleLater = (store) =>
+    runSync({ client: fakeClient([], { notModified: true }), store, username: USER, clock, resolveBattle: needsLines })
+
+  it('settles on a later 304 with the lines an enriched copy brought before a resolver was wired in', async () => {
+    const store = memoryStore()
+    await sync([merge(51, 501, {})], store)
+    await sync([merge(51, 501, { nodeId: 'PR_51', additions: 1000 })], store)
+    const later = await settleLater(store)
+    assert.deepEqual(
+      later.battles.map((b) => b.id),
+      ['battle:PR_51'],
+    )
+  })
+
+  it('keeps lines a copy adds to a merge whose node id was recorded, while its battle is pending', async () => {
+    const store = memoryStore()
+    await sync([merge(52, 502, { nodeId: 'PR_52' })], store)
+    await sync([merge(52, 502, { nodeId: 'PR_52', additions: 1000 })], store, { resolveBattle: () => null })
+    const later = await settleLater(store)
+    assert.deepEqual(
+      later.battles.map((b) => b.id),
+      ['battle:PR_52'],
+    )
+  })
+
+  it('writes nothing extra once the battle is settled, or when a copy adds nothing', async () => {
+    const store = memoryStore()
+    await sync([merge(53, 503, { nodeId: 'PR_53', additions: 10 })], store, { resolveBattle: needsLines })
+    const size = store.journal.length
+    await sync([merge(53, 503, { nodeId: 'PR_53', additions: 10, deletions: 4 })], store, { resolveBattle: needsLines })
+    await sync([merge(53, 503, { nodeId: 'PR_53' })], store)
+    assert.equal(store.journal.length, size)
+  })
+})

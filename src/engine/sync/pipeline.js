@@ -208,14 +208,23 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
   }
   // A merge recorded without its PR node id learns it from a newer copy in this batch, or from the pr_identity
   // entry an earlier copy left. That entry is written whether or not the battle settles now, so a later sync that
-  // fetches nothing (a 304, or an empty batch) can still plan it.
+  // fetches nothing (a 304, or an empty batch) can still plan it. It also keeps the details the copy added (lines
+  // changed, for example), which the resolver may need to settle the battle on that later sync.
   /** @type {Map<string, string>} */
   const identities = new Map()
+  /** @type {Map<string, Record<string, unknown>>} */
+  const keptDetails = new Map()
   for (const e of journal) {
     const p = /** @type {any} */ (e).payload
     if (e.type === 'pr_identity' && typeof p?.prNodeId === 'string' && !identities.has(p.activityId)) {
       identities.set(p.activityId, p.prNodeId)
+      if (p.details && typeof p.details === 'object') keptDetails.set(p.activityId, p.details)
     }
+  }
+  /** @param {Record<string, any>} into @param {Record<string, unknown> | undefined} from  non-null values win */
+  const mergeDetails = (into, from) => {
+    for (const [key, value] of Object.entries(from ?? {})) if (value != null) into[key] = value
+    return into
   }
   for (const e of journal) {
     if (e.type !== 'activity') continue
@@ -230,20 +239,31 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
     const learned = copy?.payload.details?.prNodeId
     const recordedNodeId = recorded.payload.details?.prNodeId
     const nodeId = recordedNodeId ?? identities.get(e.id) ?? learned
-    if (learned && !recordedNodeId && !identities.has(e.id)) {
+    // Details merge field by field, oldest first: the record, what an earlier copy kept, then this copy. A sparse
+    // copy (nulls) hides nothing.
+    const stored = mergeDetails({ ...recorded.payload.details }, keptDetails.get(e.id))
+    const details = mergeDetails({ ...stored }, copy?.payload.details)
+    /** What this copy knows that nothing stored does (the node id has its own field). */
+    const added = Object.fromEntries(
+      Object.entries(copy?.payload.details ?? {}).filter(
+        ([k, v]) => k !== 'prNodeId' && v != null && stored[k] == null,
+      ),
+    )
+    const identity = () => {
       const id = `pr-id:${e.id}`
-      if (!known.has(id)) entries.push({ type: 'pr_identity', id, payload: { activityId: e.id, prNodeId: learned } })
+      const payload = { activityId: e.id, prNodeId: nodeId, ...(Object.keys(added).length ? { details: added } : {}) }
+      if (!known.has(id)) entries.push({ type: 'pr_identity', id, payload })
       known.add(id)
     }
-    // Details merge field by field: a newer copy adds what it knows, and a sparse one (nulls) hides nothing.
-    const details = { ...recorded.payload.details }
-    for (const [key, value] of Object.entries(copy?.payload.details ?? {})) if (value != null) details[key] = value
+    if (learned && !recordedNodeId && !identities.has(e.id)) identity()
     // The opt-in allows processing a private merge, not relabeling it: the resolver sees the effective label.
     const repository = { ...recorded.payload.repository, private: isPrivate }
     planBattle({
       ...recorded,
       payload: { ...recorded.payload, repository, details: { ...details, prNodeId: nodeId ?? null } },
     })
+    // A merge whose node id was already known, and whose battle is still pending, keeps what this copy added too.
+    if (nodeId && Object.keys(added).length && !identities.has(e.id) && !known.has(`battle:${nodeId}`)) identity()
   }
   for (const activity of fresh) {
     entries.push({ type: 'activity', id: activity.id, payload: activity.payload })
