@@ -316,6 +316,65 @@ describe('runSync', () => {
     assert.equal(again.battles.length, 0, 'still one battle per PR');
   });
 
+  it('a recorded private merge reaches the resolver only when the run opts in', async () => {
+    const store = memoryStore();
+    const priv = { ...prMerged(13, '2026-12-06T10:00:00Z', { id: 51 }), visibility: 'private' };
+    await sync([priv], store, { includePrivate: true });
+    let calls = 0;
+    const resolveBattle = () => {
+      calls += 1;
+      return { outcome: 'win', seed: 1 };
+    };
+    const publicRun = await sync([], store, { resolveBattle });
+    assert.equal(calls, 0);
+    assert.equal(publicRun.battles.length, 0);
+    const optedIn = await sync([], store, { resolveBattle, includePrivate: true });
+    assert.equal(optedIn.battles.length, 1);
+  });
+
+  it('a merge recorded without its PR node id is settled when a later batch brings it', async () => {
+    const store = memoryStore();
+    const bare = ev(
+      'PullRequestEvent',
+      { action: 'closed', number: 14, title: 'PR 14', merged: true },
+      '2026-12-06T10:00:00Z',
+      {
+        id: 61,
+      },
+    );
+    await sync([bare], store);
+    const full = prMerged(14, '2026-12-06T10:00:00Z', { id: 61 });
+    const resolveBattle = () => ({ outcome: 'win', seed: 1 });
+    const later = await sync([full], store, { resolveBattle });
+    assert.equal(later.newActivities, 0, 'still one activity');
+    assert.deepEqual(
+      later.battles.map((b) => b.id),
+      ['battle:PR_14'],
+    );
+  });
+
+  it('an async done observer that rejects does not fail the run or go unhandled', async () => {
+    const unhandled = [];
+    const onUnhandled = (e) => unhandled.push(e);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const result = await runSync({
+        client: fakeClient([push(1)]),
+        store: memoryStore(),
+        username: USER,
+        clock,
+        onProgress: async (p) => {
+          if (p.phase === 'done') throw new Error('async observer broke');
+        },
+      });
+      assert.equal(result.newActivities, 1);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(unhandled, []);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
   it('closing, reopening and closing an issue again earns XP once', async () => {
     const store = memoryStore();
     const first = await sync([issue('closed', 9, '2026-12-06T09:00:00Z')], store);

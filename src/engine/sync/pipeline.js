@@ -144,9 +144,10 @@ function issueKey(p) {
  * Plan the journal entries for new activities. Pure.
  * @param {NormalizedActivity[]} activities  sorted, deduped
  * @param {JournalEntry[]} journal  existing entries
- * @param {{ rules?: import('./rules.js').AwardRules, resolveBattle?: BattleResolver }} [options]
+ * @param {{ rules?: import('./rules.js').AwardRules, resolveBattle?: BattleResolver, includePrivate?: boolean }} [options]
+ *   `includePrivate`: this run's private-activity opt-in; earlier private merges reach the resolver only with it.
  */
-export function planEntries(activities, journal, { rules = defaultRules, resolveBattle } = {}) {
+export function planEntries(activities, journal, { rules = defaultRules, resolveBattle, includePrivate = false } = {}) {
   const known = new Set(journal.map((e) => e.id));
   const fresh = activities.filter((a) => !known.has(a.id));
   const history = historyFrom(journal, fresh);
@@ -175,7 +176,15 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
   };
   // A merge recorded while no resolver was wired in, or that the resolver could not settle, gets its battle on a
   // later sync: the battle id is still free, so it is planned now.
-  for (const e of journal) if (e.type === 'activity') planBattle(/** @type {any} */ (e));
+  // This batch may carry a newer copy of a recorded merge (now with its PR node id), which settles it instead.
+  const batchCopy = new Map(activities.map((a) => [a.id, a]));
+  for (const e of journal) {
+    if (e.type !== 'activity') continue;
+    const activity = batchCopy.get(e.id) ?? /** @type {any} */ (e);
+    // The run's privacy choice applies to recorded history too: no private merge reaches the resolver without it.
+    if (activity.payload.repository?.private && !includePrivate) continue;
+    planBattle(activity);
+  }
   for (const activity of fresh) {
     entries.push({ type: 'activity', id: activity.id, payload: activity.payload });
     const key = issueKey(activity.payload);
@@ -270,7 +279,7 @@ export async function runSync({
   if (activities.length || resolveBattle) {
     written = await store.transaction(() => {
       checkCancelled(signal);
-      plan = planEntries(activities, store.entries(), { rules, resolveBattle });
+      plan = planEntries(activities, store.entries(), { rules, resolveBattle, includePrivate });
       report({ phase: 'award', message: `${plan.fresh.length} new activities`, percent: 70 });
       // The observer may abort from the progress callback, so look again before handing entries to the store
       checkCancelled(signal);
@@ -291,7 +300,13 @@ export async function runSync({
   // The journal is written now. A throwing observer must not turn a committed run into a failed one, because a
   // retry would find every entry already recorded and could not report them again.
   try {
-    report({ phase: 'done', message: 'Sync complete', percent: 100, counts: { newActivities: newActivities.length } });
+    const pending = /** @type {unknown} */ (
+      report({ phase: 'done', message: 'Sync complete', percent: 100, counts: { newActivities: newActivities.length } })
+    );
+    // An async observer's rejection is handled too, so it can't surface as an unhandled rejection.
+    if (pending && typeof (/** @type {any} */ (pending).then) === 'function') {
+      /** @type {Promise<unknown>} */ (pending).then(undefined, () => {});
+    }
   } catch {
     // ignored: the run has committed
   }
