@@ -127,6 +127,7 @@ export function applyEntry(state, entry) {
       break
     }
     case 'adjustment': // audit record; the XP itself is an xp_award with entryType "adjustment"
+    case 'pr_identity': // read by sync to plan a battle; no state of its own
     case 'snapshot':
       break
     default:

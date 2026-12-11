@@ -545,6 +545,40 @@ describe('store: review fixes', () => {
       assert.equal(store.load().state.xp.total, Number.MAX_SAFE_INTEGER - 10)
     })
 
+    it('records a PR identity after its activity, with no change to state', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() })
+      await store.write(pushEvent(1))
+      const before = store.load().state
+      const identity = {
+        type: 'pr_identity',
+        id: 'pr-id:act:rest:1',
+        payload: { activityId: 'act:rest:1', prNodeId: 'PR_1' },
+      }
+      const first = await store.write([identity])
+      assert.equal(first.appended.length, 1)
+      assert.equal((await store.write([identity])).appended.length, 0, 'a retry is skipped')
+      const after = store.load().state
+      assert.deepEqual({ ...after, meta: before.meta, derivedFingerprint: before.derivedFingerprint }, before)
+      await assert.rejects(
+        store.write([
+          { type: 'pr_identity', id: 'pr-id:act:none', payload: { activityId: 'act:none', prNodeId: 'PR_2' } },
+        ]),
+        conflict,
+      )
+      await assert.rejects(
+        store.write([
+          { type: 'pr_identity', id: 'pr-id:act:rest:1x', payload: { activityId: 'act:rest:1', prNodeId: 'PR_1' } },
+        ]),
+        conflict,
+      )
+      await assert.rejects(
+        store.write([
+          { type: 'pr_identity', id: 'pr-id:act:rest:2', payload: { activityId: 'act:rest:2', prNodeId: '' } },
+        ]),
+        conflict,
+      )
+    })
+
     it('applies the xp_correction entries sync writes', async () => {
       const store = openStore({ dataDir: dir, clock: clock() })
       await store.write([

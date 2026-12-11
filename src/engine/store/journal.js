@@ -20,7 +20,10 @@
  *   dropped bytes are also truncated from the file, once the rest of the
  *   journal has been validated. A bad line anywhere else is corruption: the
  *   journal is never guessed at.
- * - An `xp_award` or `battle` that names an `activityId` must come after
+ * - `pr_identity` (`pr-id:<activity id>`) records a merged PR's node id that
+ *   its activity was written without, so its battle can still be planned on a
+ *   later sync. It changes no state.
+ * - An `xp_award`, `battle` or `pr_identity` that names an `activityId` must come after
  *   that activity (§3.6 write order).
  */
 import { closeSync, existsSync, fsyncSync, ftruncateSync, openSync, readdirSync, readFileSync } from 'node:fs'
@@ -47,11 +50,11 @@ export const ENTRY_ID_PREFIX = Object.freeze({
   snapshot: 'snap:',
   xp_correction: 'award-adj:',
   state_set: 'set:',
+  pr_identity: 'pr-id:',
 })
 
-/** Types whose id may be assigned from `seq`: state changes, not facts. */
+/** State changes, not facts: an older journal may hold one id more than once. */
 const STATE_CHANGE_TYPES = new Set(['item_equip', 'item_unequip'])
-/** The shape of a seq-assigned id, which a caller's own operation id may not take. */
 /** Ids an older store assigned from `seq` (`equip:<digits>`); a caller may not reuse that shape. */
 const SEQ_ID = /^equip:\d+$/
 /** ISO 8601 with an explicit offset: a bare local time would mean different instants on different machines. */
@@ -293,7 +296,14 @@ export function createJournal({ dir, clock = { now: () => new Date() } }) {
       if (wire.id !== entry.id || wire.type !== type) throw badWrite(`${entry.id} changed when written as JSON.`)
       // The reference is checked on the record as written: a payload's toJSON could otherwise point it elsewhere.
       const activityId = wire.payload.activityId
-      if ((type === 'xp_award' || type === 'xp_correction' || type === 'battle') && activityId !== undefined) {
+      if (type === 'pr_identity') {
+        const nodeId = wire.payload.prNodeId
+        if (activityId === undefined || typeof nodeId !== 'string' || !nodeId || entry.id !== `pr-id:${activityId}`) {
+          throw badWrite(`${entry.id} needs an activityId matching its id and a prNodeId.`, { id: entry.id })
+        }
+      }
+      const refersToActivity = ['xp_award', 'xp_correction', 'battle', 'pr_identity'].includes(type)
+      if (refersToActivity && activityId !== undefined) {
         // Only an activity counts: an item or a battle with that id is not what an award is for.
         if (typeof activityId !== 'string' || (!activityIds.has(activityId) && !batchActivities.has(activityId))) {
           throw badWrite(`${entry.id} refers to ${String(activityId)}, which is not an activity in the journal yet.`, {
