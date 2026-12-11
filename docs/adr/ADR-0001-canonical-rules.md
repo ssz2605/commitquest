@@ -35,8 +35,10 @@ tests must match the fixture.
   `Math.round` on a positive number). The stored award keeps `baseXp`, `multiplier` and `awardedXp`.
 - Commits per local day: the first 20 earn 10 XP each, the next 20 earn 1 XP each, any beyond 40 earn 0, so
   commits can earn at most **220 base XP** a day. The count is per local calendar date, in commit order. The
-  cap applies to base XP, before the streak multiplier and item bonus, so the awarded XP from commits can
-  reach `220 × 2.0 × 1.2 = 528` a day. The PRD's "max 220 XP/day" means base XP.
+  cap applies to base XP, before the streak multiplier and item bonus. Each push is one award, rounded once, so
+  the awarded XP from commits is at most `round(220 × 2.0 × 1.2) = 528` a day when all 40 commits arrive in
+  one push; split across pushes, per-award rounding can give a little less (40 one-commit pushes give
+  `20 × 24 + 20 × 2 = 520`). The PRD's "max 220 XP/day" means base XP.
 - `streakMultiplier = min(2.0, 1 + 0.05 × currentDays)`, where `currentDays` is the streak as of the
   activity's own local date. "Focused" (7+ days) is a label only.
 - Item `xp_bonus` is additive and capped at +20%. There is no `xp_bonus` field in item content today, so
@@ -80,9 +82,10 @@ tests must match the fixture.
   | Manual adjustment | `adj:<id>` |
   | Late-activity XP correction | `award-adj:<award id>:<new multiplier>` |
 
-- Equip and unequip are state changes, not facts. The caller gives each operation its own id, `equip:<op id>`,
-  so a retried equip is skipped instead of undoing a later unequip; without one the store assigns
-  `equip:<seq>`, which is never deduplicated. Seq-shaped ids (`equip:<digits>`) are reserved for the store.
+- Equip and unequip are state changes, not facts, but each operation still needs a stable id: the caller
+  passes `equip:<operation id>`, generated once per user action and reused on retry, so a retried equip is
+  skipped instead of undoing a later unequip. The store rejects an equip or unequip without one; it never
+  makes up a counter id for them.
 - Replacing `character`, `streak` or `coverage` is journaled as a `state_set` entry (`set:<seq>`) in the same
   write group as the facts it goes with, so a crash after the append replays it too.
 
