@@ -665,6 +665,15 @@ describe('store: review fixes', () => {
       )
     })
 
+    it('accepts a private PR identity only with its private flag', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() })
+      await store.write(pushEvent(1))
+      const priv = (payload) => ({ type: 'pr_identity', id: 'pr-id:act:rest:1:private', payload })
+      await rejectsWith(store.write([priv({ activityId: 'act:rest:1', prNodeId: 'PR_1' })]), 'CQ_STATE_CONFLICT')
+      const ok = await store.write([priv({ activityId: 'act:rest:1', prNodeId: 'PR_1', private: true })])
+      assert.equal(ok.appended.length, 1)
+    })
+
     it('applies the xp_correction entries sync writes', async () => {
       const store = openStore({ dataDir: dir, clock: clock() })
       await store.write([

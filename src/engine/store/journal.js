@@ -22,7 +22,8 @@
  *   journal is never guessed at.
  * - `pr_identity` (`pr-id:<activity id>`) records a merged PR's node id that
  *   its activity was written without, so its battle can still be planned on a
- *   later sync. It changes no state.
+ *   later sync; `pr-id:<activity id>:private` records that a copy of it was
+ *   private. Neither changes state.
  * - An `xp_award`, `battle` or `pr_identity` that names an `activityId` must come after
  *   that activity (§3.6 write order).
  */
@@ -301,7 +302,12 @@ export function createJournal({ dir, clock = { now: () => new Date() } }) {
       const activityId = wire.payload.activityId
       if (type === 'pr_identity') {
         const nodeId = wire.payload.prNodeId
-        if (activityId === undefined || typeof nodeId !== 'string' || !nodeId || entry.id !== `pr-id:${activityId}`) {
+        // `pr-id:<activity>` records the node id; `pr-id:<activity>:private` records that a copy was private, which
+        // must stick even when the node id was already known (privacy only ever tightens).
+        const idMatches =
+          entry.id === `pr-id:${activityId}` ||
+          (entry.id === `pr-id:${activityId}:private` && wire.payload.private === true)
+        if (activityId === undefined || typeof nodeId !== 'string' || !nodeId || !idMatches) {
           throw badWrite(`${entry.id} needs an activityId matching its id and a prNodeId.`, { id: entry.id })
         }
       }
