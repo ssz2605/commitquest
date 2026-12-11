@@ -34,7 +34,9 @@ tests must match the fixture.
 - `awardedXp = round(base × streakMultiplier × (1 + itemXpBonus))`, rounded half up to an integer (JavaScript
   `Math.round` on a positive number). The stored award keeps `baseXp`, `multiplier` and `awardedXp`.
 - Commits per local day: the first 20 earn 10 XP each, the next 20 earn 1 XP each, any beyond 40 earn 0, so
-  commits can earn at most 220 XP a day. The count is per local calendar date, in commit order.
+  commits can earn at most **220 base XP** a day. The count is per local calendar date, in commit order. The
+  cap applies to base XP, before the streak multiplier and item bonus, so the awarded XP from commits can
+  reach `220 × 2.0 × 1.2 = 528` a day. The PRD's "max 220 XP/day" means base XP.
 - `streakMultiplier = min(2.0, 1 + 0.05 × currentDays)`, where `currentDays` is the streak as of the
   activity's own local date. "Focused" (7+ days) is a label only.
 - Item `xp_bonus` is additive and capped at +20%. There is no `xp_bonus` field in item content today, so
@@ -84,8 +86,9 @@ tests must match the fixture.
 
 ### D5. Battle random numbers and the round formula
 
-- **PRNG:** mulberry32. **Seed:** the 32-bit FNV-1a hash of the battle key `battle:<PR node id>`. Game logic
-  never calls `Math.random()`.
+- **PRNG:** mulberry32. **Seed:** the 32-bit FNV-1a hash of the battle key `battle:<PR node id>`. This is
+  the `hash(prNodeId)` of PRD section 9.4: one seed per battle, used for the monster pick and every later draw.
+  Game logic never calls `Math.random()`.
 - **Draw order** is fixed, so a battle can be replayed from its seed: (1) monster pick, then for each round
   (2) player variance, (3) player crit roll, (4) monster variance, then after the fight (5) the loot roll.
 - **Player snapshot at merge time**, from effective stats: `maxHp = 50 + 5×level + 2×CON`,
@@ -115,6 +118,9 @@ same PR always produces the same battle. *Impact:* #40.
 - A battle is stored once, with its seed, the rules version (`combatRulesVersion`), the player snapshot, every
   round and the outcome. `battle replay` reads the stored record; it never simulates again, so later stat or
   content changes do not change a past battle.
+- **Legacy records.** A battle stored without `rounds` or `combatRulesVersion` (written before these rules)
+  is replayed as its stored outcome, monster and XP, with a note that no round log exists. It is never
+  simulated again to fill in rounds, and no migration invents them: the stored outcome stays the record.
 - Only merged PRs seen as event detail create battles. Aggregate or estimated activity never does.
 
 *Rationale:* keeps a loss painless, keeps combat XP small next to the PR award, and makes history auditable.

@@ -345,7 +345,7 @@ UI shows `xp.total`, `intoLevel = total − totalXpForLevel(level)`, `nextLevelX
 
 **Exclusions:** bot accounts, merge commits ("Merge pull request…"), reverts count normally, force-push does not remove past awards, private repos only when opted in.
 
-**Daily caps:** first 20 commits/day at full XP, next 20 at 1 XP each, beyond 40 zero → max 220 XP/day from commits. Other activities are uncapped but naturally bounded.
+**Daily caps:** first 20 commits/day at full XP, next 20 at 1 XP each, beyond 40 zero → max 220 base XP/day from commits (before the streak multiplier and item bonus; ADR-0001 D2). Other activities are uncapped but naturally bounded.
 
 ### 9.3 Stats
 
@@ -376,7 +376,7 @@ Window = 30 days unless configured.
 | hard | 60–84 |
 | boss | 85–100 |
 
-- Monster: seeded pick among content monsters of that tier (fallback: nearest tier), seeded by `hash(prNodeId)`.
+- Monster: seeded pick among content monsters of that tier (fallback: nearest tier), seeded by `hash(prNodeId)` (FNV-1a of `battle:<prNodeId>`, mulberry32; ADR-0001 D5).
 - Player snapshot (as of merge): `maxHp = 50 + 5×level + 2×CON`; `atk = 5 + 1.5×STR + weaponFlat`; `def = 0.2×STR + 0.3×CON + gearDef`; `crit% = min(40, 5 + DEX)`.
 - Rounds: player first; seeded variance 0.85–1.15; crit ×1.5; `damage = max(1, round(atk×variance − def×0.5))`; max 30 rounds; tie-break by HP%.
 - Rewards: win → +10 XP, seeded loot roll, achievement progress. Loss → no XP, no item loss, flavor text. One battle per PR, ever.
