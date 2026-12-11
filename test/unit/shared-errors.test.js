@@ -32,6 +32,8 @@ test('CommitQuestError derives exitCode; unknown code falls back', () => {
   assert.equal(e.exitCode, 3);
   assert.equal(e.hint, 'h');
   assert.equal(new CommitQuestError(/** @type {any} */ ('NOPE'), 'x').code, 'CQ_UNKNOWN');
-  assert.ok(isCommitQuestError({ code: 'CQ_LOCKED', message: 'x' }), 'duck-typed');
+  assert.ok(isCommitQuestError({ code: 'CQ_LOCKED', message: 'x', exitCode: EXIT_CODES.CQ_LOCKED }), 'duck-typed');
+  assert.ok(!isCommitQuestError({ code: 'CQ_LOCKED' }), 'a code alone is not an error callers can read');
+  assert.ok(!isCommitQuestError({ code: 'CQ_LOCKED', message: 'x', exitCode: 1 }), 'exit code must match the code');
   assert.ok(!isCommitQuestError(new Error('x')));
 });
