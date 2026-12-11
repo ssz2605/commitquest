@@ -27,11 +27,11 @@
  * @typedef {'bot'|'not-own'|'unsupported'|'empty-push'|'tag-push'|'merge-only'} ExclusionReason
  */
 
-const BOT = /(\[bot\]|-bot|^dependabot|^renovate|^github-actions)$/i;
-const MERGE_MESSAGE = /^Merge (pull request|branch|remote-tracking branch) /;
+const BOT = /(\[bot\]|-bot|^dependabot|^renovate|^github-actions)$/i
+const MERGE_MESSAGE = /^Merge (pull request|branch|remote-tracking branch) /
 
 /** Stable activity id (DATA_MODELS.md §7). @param {RawEvent} e */
-export const activityId = (e) => `act:rest:${e.type}:${e.id}`;
+export const activityId = (e) => `act:rest:${e.type}:${e.id}`
 
 /**
  * Local calendar date of an instant in an IANA timezone.
@@ -43,22 +43,22 @@ export function localDate(iso, timezone) {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).formatToParts(new Date(iso));
-  const get = (/** @type {string} */ t) => parts.find((p) => p.type === t)?.value;
-  return `${get('year')}-${get('month')}-${get('day')}`;
+  }).formatToParts(new Date(iso))
+  const get = (/** @type {string} */ t) => parts.find((p) => p.type === t)?.value
+  return `${get('year')}-${get('month')}-${get('day')}`
 }
 
 /** @param {RawEvent} e */
 function pushUnits(e) {
-  const p = e.payload;
-  if (typeof p.ref === 'string' && !p.ref.startsWith('refs/heads/')) return { units: 0, reason: 'tag-push' };
+  const p = e.payload
+  if (typeof p.ref === 'string' && !p.ref.startsWith('refs/heads/')) return { units: 0, reason: 'tag-push' }
   if (Array.isArray(p.commits)) {
-    const counted = p.commits.filter((c) => c?.distinct !== false && !MERGE_MESSAGE.test(String(c?.message ?? '')));
-    if (p.commits.length > 0 && counted.length === 0) return { units: 0, reason: 'merge-only' };
-    return { units: counted.length, reason: 'empty-push' };
+    const counted = p.commits.filter((c) => c?.distinct !== false && !MERGE_MESSAGE.test(String(c?.message ?? '')))
+    if (p.commits.length > 0 && counted.length === 0) return { units: 0, reason: 'merge-only' }
+    return { units: counted.length, reason: 'empty-push' }
   }
-  const units = Number.isInteger(p.distinctSize) ? p.distinctSize : Number(p.size) || 0;
-  return { units, reason: 'empty-push' };
+  const units = Number.isInteger(p.distinctSize) ? p.distinctSize : Number(p.size) || 0
+  return { units, reason: 'empty-push' }
 }
 
 /**
@@ -67,31 +67,31 @@ function pushUnits(e) {
  * @returns {{ activity: NormalizedActivity } | { excluded: ExclusionReason }}
  */
 export function normalizeEvent(e, { username, timezone }) {
-  const actor = e.actor ?? '';
-  if (BOT.test(actor)) return { excluded: 'bot' };
-  if (actor.toLowerCase() !== username.toLowerCase()) return { excluded: 'not-own' };
-  const p = e.payload ?? {};
+  const actor = e.actor ?? ''
+  if (BOT.test(actor)) return { excluded: 'bot' }
+  if (actor.toLowerCase() !== username.toLowerCase()) return { excluded: 'not-own' }
+  const p = e.payload ?? {}
 
   /** @type {string|null} */
-  let kind = null;
-  let units = 1;
+  let kind = null
+  let units = 1
   /** @type {'authored'|'reviewed'} */
-  let attribution = 'authored';
+  let attribution = 'authored'
   /** @type {Record<string, any>} */
-  let details = {};
+  let details = {}
 
   switch (e.type) {
     case 'PushEvent': {
-      const push = pushUnits(e);
-      if (push.units <= 0) return { excluded: /** @type {ExclusionReason} */ (push.reason) };
-      kind = 'commit';
-      units = push.units;
-      details = { ref: p.ref ?? null, head: p.head ?? null };
-      break;
+      const push = pushUnits(e)
+      if (push.units <= 0) return { excluded: /** @type {ExclusionReason} */ (push.reason) }
+      kind = 'commit'
+      units = push.units
+      details = { ref: p.ref ?? null, head: p.head ?? null }
+      break
     }
     case 'PullRequestEvent':
-      if (p.action === 'opened') kind = 'pr_opened';
-      else if (p.action === 'closed' && p.merged) kind = 'pr_merged';
+      if (p.action === 'opened') kind = 'pr_opened'
+      else if (p.action === 'closed' && p.merged) kind = 'pr_merged'
       details = {
         prNumber: p.number ?? null,
         prNodeId: p.nodeId ?? null,
@@ -100,22 +100,22 @@ export function normalizeEvent(e, { username, timezone }) {
         linesRemoved: p.deletions ?? null,
         filesChanged: p.changedFiles ?? null,
         merged: Boolean(p.merged),
-      };
-      break;
+      }
+      break
     case 'PullRequestReviewEvent':
-      if ((p.action === 'created' || p.action === 'submitted') && p.state !== 'dismissed') kind = 'pr_reviewed';
-      attribution = 'reviewed';
-      details = { prNumber: p.prNumber ?? null, prNodeId: p.prNodeId ?? null, state: p.state ?? null };
-      break;
+      if ((p.action === 'created' || p.action === 'submitted') && p.state !== 'dismissed') kind = 'pr_reviewed'
+      attribution = 'reviewed'
+      details = { prNumber: p.prNumber ?? null, prNodeId: p.prNodeId ?? null, state: p.state ?? null }
+      break
     case 'IssuesEvent':
-      if (p.action === 'opened') kind = 'issue_opened';
-      else if (p.action === 'closed') kind = 'issue_closed';
-      details = { issueNumber: p.number ?? null, title: p.title ?? null };
-      break;
+      if (p.action === 'opened') kind = 'issue_opened'
+      else if (p.action === 'closed') kind = 'issue_closed'
+      details = { issueNumber: p.number ?? null, title: p.title ?? null }
+      break
     default:
-      break;
+      break
   }
-  if (!kind) return { excluded: 'unsupported' };
+  if (!kind) return { excluded: 'unsupported' }
 
   return {
     activity: {
@@ -138,7 +138,7 @@ export function normalizeEvent(e, { username, timezone }) {
         coverage: 'event',
       },
     },
-  };
+  }
 }
 
 /**
@@ -148,20 +148,20 @@ export function normalizeEvent(e, { username, timezone }) {
  */
 export function normalizeEvents(events, ctx) {
   /** @type {Map<string, NormalizedActivity>} */
-  const byId = new Map();
+  const byId = new Map()
   /** @type {Record<string, number>} */
-  const excluded = {};
+  const excluded = {}
   for (const e of events) {
-    const result = normalizeEvent(e, ctx);
-    if ('excluded' in result) excluded[result.excluded] = (excluded[result.excluded] ?? 0) + 1;
-    else if (!byId.has(result.activity.id)) byId.set(result.activity.id, result.activity);
+    const result = normalizeEvent(e, ctx)
+    if ('excluded' in result) excluded[result.excluded] = (excluded[result.excluded] ?? 0) + 1
+    else if (!byId.has(result.activity.id)) byId.set(result.activity.id, result.activity)
   }
-  const activities = [...byId.values()].sort(compareActivities);
-  return { activities, excluded };
+  const activities = [...byId.values()].sort(compareActivities)
+  return { activities, excluded }
 }
 
 /** (occurredAt, id) ascending. @param {NormalizedActivity} a @param {NormalizedActivity} b */
 export function compareActivities(a, b) {
-  if (a.payload.occurredAt !== b.payload.occurredAt) return a.payload.occurredAt < b.payload.occurredAt ? -1 : 1;
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  if (a.payload.occurredAt !== b.payload.occurredAt) return a.payload.occurredAt < b.payload.occurredAt ? -1 : 1
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 }

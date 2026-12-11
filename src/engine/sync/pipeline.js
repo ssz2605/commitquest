@@ -24,11 +24,11 @@
  * `store` is the journal store (#38); both are used only through the small
  * interfaces typed below.
  */
-import { CommitQuestError } from '../../shared/errors.js';
-import { normalizeEvents } from './normalize.js';
-import { defaultRules } from './rules.js';
+import { CommitQuestError } from '../../shared/errors.js'
+import { normalizeEvents } from './normalize.js'
+import { defaultRules } from './rules.js'
 
-export const MAX_EVENT_PAGES = 3;
+export const MAX_EVENT_PAGES = 3
 
 /**
  * @typedef {import('./normalize.js').RawEvent} RawEvent
@@ -50,7 +50,7 @@ export const MAX_EVENT_PAGES = 3;
 
 /** @param {AbortSignal|undefined} signal */
 function checkCancelled(signal) {
-  if (signal?.aborted) throw new CommitQuestError('CQ_CANCELLED', 'Sync cancelled. Nothing was saved.');
+  if (signal?.aborted) throw new CommitQuestError('CQ_CANCELLED', 'Sync cancelled. Nothing was saved.')
 }
 
 /**
@@ -58,20 +58,20 @@ function checkCancelled(signal) {
  * @param {JournalEntry[]} journal @param {NormalizedActivity[]} batch
  */
 function historyFrom(journal, batch) {
-  const activities = journal.filter((e) => e.type === 'activity').map((e) => e.payload);
-  const activeDates = new Set([...activities, ...batch.map((a) => a.payload)].map((p) => p.localDate));
+  const activities = journal.filter((e) => e.type === 'activity').map((e) => e.payload)
+  const activeDates = new Set([...activities, ...batch.map((a) => a.payload)].map((p) => p.localDate))
   /** @type {Map<string, number>} */
-  const commits = new Map();
+  const commits = new Map()
   for (const p of activities)
-    if (p.kind === 'commit') commits.set(p.localDate, (commits.get(p.localDate) ?? 0) + p.units);
+    if (p.kind === 'commit') commits.set(p.localDate, (commits.get(p.localDate) ?? 0) + p.units)
   return {
     activeDates,
     commitsOn: (/** @type {string} */ date) => commits.get(date) ?? 0,
     /** @param {NormalizedActivity['payload']} p */
     count(p) {
-      if (p.kind === 'commit') commits.set(p.localDate, (commits.get(p.localDate) ?? 0) + p.units);
+      if (p.kind === 'commit') commits.set(p.localDate, (commits.get(p.localDate) ?? 0) + p.units)
     },
-  };
+  }
 }
 
 /**
@@ -81,36 +81,36 @@ function historyFrom(journal, batch) {
  * @param {import('./rules.js').AwardRules} rules @param {Set<string>} known
  */
 function planCorrections(journal, fresh, rules, known) {
-  if (!fresh.length) return [];
-  const history = historyFrom(journal, fresh);
+  if (!fresh.length) return []
+  const history = historyFrom(journal, fresh)
   /** @type {Map<string, JournalEntry['payload']>} */
-  const activities = new Map(journal.filter((e) => e.type === 'activity').map((e) => [e.id, e.payload]));
+  const activities = new Map(journal.filter((e) => e.type === 'activity').map((e) => [e.id, e.payload]))
   /** @type {Map<string, { multiplier: number, awardedXp: number }>} */
-  const current = new Map();
+  const current = new Map()
   for (const e of journal) {
-    if (e.type === 'xp_award') current.set(e.id, { multiplier: e.payload.multiplier, awardedXp: e.payload.awardedXp });
+    if (e.type === 'xp_award') current.set(e.id, { multiplier: e.payload.multiplier, awardedXp: e.payload.awardedXp })
   }
   for (const e of journal) {
-    const now = e.type === 'xp_correction' ? current.get(e.payload.awardId) : undefined;
+    const now = e.type === 'xp_correction' ? current.get(e.payload.awardId) : undefined
     if (now)
       current.set(e.payload.awardId, {
         multiplier: e.payload.multiplier,
         awardedXp: now.awardedXp + e.payload.awardedXp,
-      });
+      })
   }
-  const corrections = [];
+  const corrections = []
   for (const e of journal) {
-    if (e.type !== 'xp_award') continue;
-    const activity = activities.get(e.payload.activityId);
-    const now = current.get(e.id);
-    if (!activity || !now) continue;
-    const next = rules.award(/** @type {any} */ (activity), history);
-    if (!next || next.multiplier === now.multiplier) continue;
+    if (e.type !== 'xp_award') continue
+    const activity = activities.get(e.payload.activityId)
+    const now = current.get(e.id)
+    if (!activity || !now) continue
+    const next = rules.award(/** @type {any} */ (activity), history)
+    if (!next || next.multiplier === now.multiplier) continue
     // Awards are immutable history: only a streak change under the same rules is corrected, never a rule change.
-    if (e.payload.meta?.rulesVersion !== next.meta?.rulesVersion) continue;
-    const id = `award-adj:${e.id}:${next.multiplier}`;
-    if (known.has(id)) continue;
-    const total = Math.round(e.payload.baseXp * next.multiplier);
+    if (e.payload.meta?.rulesVersion !== next.meta?.rulesVersion) continue
+    const id = `award-adj:${e.id}:${next.multiplier}`
+    if (known.has(id)) continue
+    const total = Math.round(e.payload.baseXp * next.multiplier)
     corrections.push({
       type: 'xp_correction',
       id,
@@ -126,9 +126,9 @@ function planCorrections(journal, fresh, rules, known) {
         occurredAt: e.payload.occurredAt,
         meta: { ...next.meta, reason: 'late_activity' },
       },
-    });
+    })
   }
-  return corrections;
+  return corrections
 }
 
 /**
@@ -136,8 +136,8 @@ function planCorrections(journal, fresh, rules, known) {
  * @param {NormalizedActivity['payload']} p
  */
 function issueKey(p) {
-  const n = p.kind === 'issue_closed' ? p.details?.issueNumber : null;
-  return n == null ? null : `${p.repository.nameWithOwner}#${n}`;
+  const n = p.kind === 'issue_closed' ? p.details?.issueNumber : null
+  return n == null ? null : `${p.repository.nameWithOwner}#${n}`
 }
 
 /**
@@ -148,49 +148,52 @@ function issueKey(p) {
  *   `includePrivate`: this run's private-activity opt-in; earlier private merges reach the resolver only with it.
  */
 export function planEntries(activities, journal, { rules = defaultRules, resolveBattle, includePrivate = false } = {}) {
-  const known = new Set(journal.map((e) => e.id));
-  const fresh = activities.filter((a) => !known.has(a.id));
-  const history = historyFrom(journal, fresh);
+  const known = new Set(journal.map((e) => e.id))
+  const fresh = activities.filter((a) => !known.has(a.id))
+  const history = historyFrom(journal, fresh)
   /** @type {{ type: string, id: string, payload: Record<string, any> }[]} */
-  const entries = [];
-  const awards = [];
-  const battles = [];
+  const entries = []
+  const awards = []
+  const battles = []
   /** Issues whose closure already earned XP. */
-  const closedIssues = new Set();
+  const closedIssues = new Set()
   for (const e of journal) {
-    const key = e.type === 'activity' ? issueKey(/** @type {any} */ (e.payload)) : null;
-    if (key && known.has(`award:${e.id}:issue_closed`)) closedIssues.add(key);
+    const key = e.type === 'activity' ? issueKey(/** @type {any} */ (e.payload)) : null
+    if (key && known.has(`award:${e.id}:issue_closed`)) closedIssues.add(key)
   }
   /** @param {{ id: string, payload: NormalizedActivity['payload'] }} activity */
   const planBattle = (activity) => {
-    const nodeId = activity.payload.details?.prNodeId;
-    if (activity.payload.kind !== 'pr_merged' || !nodeId || !resolveBattle) return;
-    const id = `battle:${nodeId}`;
-    if (known.has(id)) return;
-    const payload = resolveBattle(/** @type {NormalizedActivity} */ (activity));
-    if (!payload) return;
-    const entry = { type: 'battle', id, payload: { ...payload, id, activityId: activity.id } };
-    entries.push(entry);
-    battles.push(entry);
-    known.add(id); // one battle per PR, even if GitHub reports the merge twice
-  };
+    const nodeId = activity.payload.details?.prNodeId
+    if (activity.payload.kind !== 'pr_merged' || !nodeId || !resolveBattle) return
+    const id = `battle:${nodeId}`
+    if (known.has(id)) return
+    const payload = resolveBattle(/** @type {NormalizedActivity} */ (activity))
+    if (!payload) return
+    const entry = { type: 'battle', id, payload: { ...payload, id, activityId: activity.id } }
+    entries.push(entry)
+    battles.push(entry)
+    known.add(id) // one battle per PR, even if GitHub reports the merge twice
+  }
   // A merge recorded while no resolver was wired in, or that the resolver could not settle, gets its battle on a
   // later sync: the battle id is still free, so it is planned now.
   // This batch may carry a newer copy of a recorded merge (now with its PR node id), which settles it instead.
-  const batchCopy = new Map(activities.map((a) => [a.id, a]));
+  const batchCopy = new Map(activities.map((a) => [a.id, a]))
   for (const e of journal) {
-    if (e.type !== 'activity') continue;
-    const activity = batchCopy.get(e.id) ?? /** @type {any} */ (e);
+    if (e.type !== 'activity') continue
+    // Prefer whichever copy has the PR node id: a newer copy may add it, but a sparse one must not hide it.
+    const copy = batchCopy.get(e.id)
+    const recorded = /** @type {any} */ (e)
+    const activity = copy?.payload.details?.prNodeId && !recorded.payload.details?.prNodeId ? copy : recorded
     // The run's privacy choice applies to recorded history too: no private merge reaches the resolver without it.
-    if (activity.payload.repository?.private && !includePrivate) continue;
-    planBattle(activity);
+    if (activity.payload.repository?.private && !includePrivate) continue
+    planBattle(activity)
   }
   for (const activity of fresh) {
-    entries.push({ type: 'activity', id: activity.id, payload: activity.payload });
-    const key = issueKey(activity.payload);
-    const award = key && closedIssues.has(key) ? null : rules.award(activity.payload, history);
-    if (key && award) closedIssues.add(key);
-    history.count(activity.payload);
+    entries.push({ type: 'activity', id: activity.id, payload: activity.payload })
+    const key = issueKey(activity.payload)
+    const award = key && closedIssues.has(key) ? null : rules.award(activity.payload, history)
+    if (key && award) closedIssues.add(key)
+    history.count(activity.payload)
     if (award) {
       const entry = {
         type: 'xp_award',
@@ -205,17 +208,17 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
           occurredAt: activity.payload.occurredAt,
           meta: { ...award.meta, source: activity.payload.source },
         },
-      };
+      }
       if (!known.has(entry.id)) {
-        entries.push(entry);
-        awards.push(entry);
+        entries.push(entry)
+        awards.push(entry)
       }
     }
-    planBattle(activity);
+    planBattle(activity)
   }
-  const corrections = planCorrections(journal, fresh, rules, known);
-  entries.push(...corrections);
-  return { entries, fresh, awards, battles, corrections, duplicates: activities.length - fresh.length };
+  const corrections = planCorrections(journal, fresh, rules, known)
+  entries.push(...corrections)
+  return { entries, fresh, awards, battles, corrections, duplicates: activities.length - fresh.length }
 }
 
 /**
@@ -249,71 +252,72 @@ export async function runSync({
   signal,
   onProgress,
 }) {
-  const report = (/** @type {SyncProgress} */ p) => onProgress?.(p);
-  const startedAt = clock.now().toISOString();
-  checkCancelled(signal);
+  // onProgress is synchronous: to cancel, throw from it or abort `signal`. A returned promise is never awaited,
+  // and its rejection is always handled, so an async observer can neither cancel a run nor crash the host.
+  const report = (/** @type {SyncProgress} */ p) => {
+    const returned = /** @type {unknown} */ (onProgress?.(p))
+    if (returned && typeof (/** @type {any} */ (returned).then) === 'function') {
+      ;/** @type {Promise<unknown>} */ (returned).then(undefined, () => {})
+    }
+  }
+  const startedAt = clock.now().toISOString()
+  checkCancelled(signal)
 
-  report({ phase: 'fetch-events', message: 'Fetching recent GitHub events', percent: 10 });
-  const pages = Math.min(Math.max(1, maxPages), MAX_EVENT_PAGES);
+  report({ phase: 'fetch-events', message: 'Fetching recent GitHub events', percent: 10 })
+  const pages = Math.min(Math.max(1, maxPages), MAX_EVENT_PAGES)
   const fetched = await client.listEvents({
     username,
     includePrivate,
     maxPages: pages,
     ...(force ? { etag: '' } : {}),
-  });
-  checkCancelled(signal);
+  })
+  checkCancelled(signal)
 
-  const { activities, excluded } = normalizeEvents(fetched.notModified ? [] : fetched.events, { username, timezone });
+  const { activities, excluded } = normalizeEvents(fetched.notModified ? [] : fetched.events, { username, timezone })
   report({
     phase: 'normalize',
     message: `${activities.length} activities from ${fetched.events.length} events`,
     percent: 40,
     counts: { events: fetched.events.length },
-  });
+  })
 
   /** @type {ReturnType<typeof planEntries> | null} */
-  let plan = null;
+  let plan = null
   /** @type {{ appended: JournalEntry[], skipped: string[] }} */
-  let written = { appended: [], skipped: [] };
+  let written = { appended: [], skipped: [] }
   // With a resolver, a run also settles battles for merges recorded earlier without one.
   if (activities.length || resolveBattle) {
     written = await store.transaction(() => {
-      checkCancelled(signal);
-      plan = planEntries(activities, store.entries(), { rules, resolveBattle, includePrivate });
-      report({ phase: 'award', message: `${plan.fresh.length} new activities`, percent: 70 });
+      checkCancelled(signal)
+      plan = planEntries(activities, store.entries(), { rules, resolveBattle, includePrivate })
+      report({ phase: 'award', message: `${plan.fresh.length} new activities`, percent: 70 })
       // The observer may abort from the progress callback, so look again before handing entries to the store
-      checkCancelled(signal);
+      checkCancelled(signal)
       // The last chance to cancel: the store writes once this callback returns
-      report({ phase: 'save', message: 'Saving', percent: 90 });
-      checkCancelled(signal);
-      return { entries: plan.entries };
-    });
+      report({ phase: 'save', message: 'Saving', percent: 90 })
+      checkCancelled(signal)
+      return { entries: plan.entries }
+    })
   }
-  const p = /** @type {ReturnType<typeof planEntries> | null} */ (plan);
-  const appendedIds = new Set(written.appended.map((e) => e.id));
-  const awards = (p?.awards ?? []).filter((a) => appendedIds.has(a.id));
-  const battles = (p?.battles ?? []).filter((b) => appendedIds.has(b.id));
-  const corrections = (p?.corrections ?? []).filter((c) => appendedIds.has(c.id));
-  const newActivities = (p?.fresh ?? []).filter((a) => appendedIds.has(a.id));
+  const p = /** @type {ReturnType<typeof planEntries> | null} */ (plan)
+  const appendedIds = new Set(written.appended.map((e) => e.id))
+  const awards = (p?.awards ?? []).filter((a) => appendedIds.has(a.id))
+  const battles = (p?.battles ?? []).filter((b) => appendedIds.has(b.id))
+  const corrections = (p?.corrections ?? []).filter((c) => appendedIds.has(c.id))
+  const newActivities = (p?.fresh ?? []).filter((a) => appendedIds.has(a.id))
 
-  if (!activities.length && !resolveBattle) report({ phase: 'save', message: 'Nothing to save', percent: 90 });
+  if (!activities.length && !resolveBattle) report({ phase: 'save', message: 'Nothing to save', percent: 90 })
   // The journal is written now. A throwing observer must not turn a committed run into a failed one, because a
   // retry would find every entry already recorded and could not report them again.
   try {
-    const pending = /** @type {unknown} */ (
-      report({ phase: 'done', message: 'Sync complete', percent: 100, counts: { newActivities: newActivities.length } })
-    );
-    // An async observer's rejection is handled too, so it can't surface as an unhandled rejection.
-    if (pending && typeof (/** @type {any} */ (pending).then) === 'function') {
-      /** @type {Promise<unknown>} */ (pending).then(undefined, () => {});
-    }
+    report({ phase: 'done', message: 'Sync complete', percent: 100, counts: { newActivities: newActivities.length } })
   } catch {
     // ignored: the run has committed
   }
   // The batch is durable now, so a failing clock must not turn the run into a failure.
-  let finishedAt = startedAt;
+  let finishedAt = startedAt
   try {
-    finishedAt = clock.now().toISOString();
+    finishedAt = clock.now().toISOString()
   } catch {
     // keep startedAt
   }
@@ -334,5 +338,5 @@ export async function runSync({
     activities: newActivities.map((a) => ({ id: a.id, ...a.payload })),
     awards: awards.map((a) => ({ id: a.id, ...a.payload })),
     battles: battles.map((b) => b.payload),
-  };
+  }
 }

@@ -1,6 +1,6 @@
-import { describe, it } from 'node:test';
-import assert from 'node:assert/strict';
-import { CommitQuestError } from '../../src/shared/errors.js';
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { CommitQuestError } from '../../src/shared/errors.js'
 import {
   runSync,
   normalizeEvent,
@@ -11,14 +11,14 @@ import {
   streakMultiplier,
   planEntries,
   defaultRules,
-} from '../../src/engine/sync/index.js';
+} from '../../src/engine/sync/index.js'
 
-const USER = 'octo-dev';
-const clock = { now: () => new Date('2026-12-07T12:00:00.000Z') };
+const USER = 'octo-dev'
+const clock = { now: () => new Date('2026-12-07T12:00:00.000Z') }
 
 // ------------------------------------------------------------------ fixtures
 
-let nextId = 1000;
+let nextId = 1000
 const ev = (type, payload, createdAt = '2026-12-06T10:00:00Z', extra = {}) => ({
   id: String(extra.id ?? nextId++),
   type,
@@ -27,88 +27,88 @@ const ev = (type, payload, createdAt = '2026-12-06T10:00:00Z', extra = {}) => ({
   createdAt,
   visibility: 'public',
   payload,
-});
+})
 const push = (size, at, extra) =>
-  ev('PushEvent', { ref: 'refs/heads/main', size, distinctSize: size, head: 'abc' }, at, extra);
+  ev('PushEvent', { ref: 'refs/heads/main', size, distinctSize: size, head: 'abc' }, at, extra)
 const prOpened = (n, at) =>
-  ev('PullRequestEvent', { action: 'opened', number: n, nodeId: `PR_${n}`, title: `PR ${n}`, merged: false }, at);
+  ev('PullRequestEvent', { action: 'opened', number: n, nodeId: `PR_${n}`, title: `PR ${n}`, merged: false }, at)
 const prMerged = (n, at, extra) =>
-  ev('PullRequestEvent', { action: 'closed', number: n, nodeId: `PR_${n}`, title: `PR ${n}`, merged: true }, at, extra);
+  ev('PullRequestEvent', { action: 'closed', number: n, nodeId: `PR_${n}`, title: `PR ${n}`, merged: true }, at, extra)
 const review = (n, at) =>
-  ev('PullRequestReviewEvent', { action: 'created', state: 'approved', prNumber: n, prNodeId: `PR_${n}` }, at);
-const issue = (action, n, at) => ev('IssuesEvent', { action, number: n, title: `Issue ${n}` }, at);
+  ev('PullRequestReviewEvent', { action: 'created', state: 'approved', prNumber: n, prNodeId: `PR_${n}` }, at)
+const issue = (action, n, at) => ev('IssuesEvent', { action, number: n, title: `Issue ${n}` }, at)
 
 /** In-memory stand-in for the #38 store: same id dedupe and transaction shape. */
 function memoryStore() {
-  const journal = [];
-  let transactions = 0;
+  const journal = []
+  let transactions = 0
   return {
     journal,
     get transactions() {
-      return transactions;
+      return transactions
     },
     entries: () => journal.map((e) => structuredClone(e)),
     async transaction(fn) {
-      transactions += 1;
-      const plan = await fn(null);
-      const ids = new Set(journal.map((e) => e.id));
-      const appended = [];
-      const skipped = [];
+      transactions += 1
+      const plan = await fn(null)
+      const ids = new Set(journal.map((e) => e.id))
+      const appended = []
+      const skipped = []
       for (const entry of plan.entries) {
         if (ids.has(entry.id)) {
-          skipped.push(entry.id);
-          continue;
+          skipped.push(entry.id)
+          continue
         }
-        if (entry.payload.activityId && !ids.has(entry.payload.activityId)) throw new Error(`write order: ${entry.id}`);
-        const stored = { seq: journal.length + 1, ...structuredClone(entry) };
-        journal.push(stored);
-        appended.push(stored);
-        ids.add(entry.id);
+        if (entry.payload.activityId && !ids.has(entry.payload.activityId)) throw new Error(`write order: ${entry.id}`)
+        const stored = { seq: journal.length + 1, ...structuredClone(entry) }
+        journal.push(stored)
+        appended.push(stored)
+        ids.add(entry.id)
       }
-      return { appended, skipped };
+      return { appended, skipped }
     },
-  };
+  }
 }
 
 /** Fake GitHub adapter returning a fixed list of events. */
 function fakeClient(events, { notModified = false } = {}) {
-  const calls = [];
+  const calls = []
   return {
     calls,
     async listEvents(input) {
-      calls.push(input);
-      return { events: notModified ? [] : events, notModified, etag: '"e1"' };
+      calls.push(input)
+      return { events: notModified ? [] : events, notModified, etag: '"e1"' }
     },
-  };
+  }
 }
 
-const normalized = (events) => normalizeEvents(events, { username: USER, timezone: 'UTC' }).activities;
+const normalized = (events) => normalizeEvents(events, { username: USER, timezone: 'UTC' }).activities
 
 const sync = (events, store, extra = {}) =>
-  runSync({ client: fakeClient(events), store, username: USER, clock, ...extra });
+  runSync({ client: fakeClient(events), store, username: USER, clock, ...extra })
 
 // ------------------------------------------------------------------- tests
 
 describe('normalize', () => {
-  const ctx = { username: USER, timezone: 'UTC' };
+  const ctx = { username: USER, timezone: 'UTC' }
 
   it('maps the supported events to activity kinds', () => {
     const kinds = [push(3), prOpened(1), prMerged(1), review(2), issue('opened', 3), issue('closed', 3)].map(
       (e) => normalizeEvent(e, ctx).activity?.payload.kind,
-    );
-    assert.deepEqual(kinds, ['commit', 'pr_opened', 'pr_merged', 'pr_reviewed', 'issue_opened', 'issue_closed']);
-    const commit = normalizeEvent(push(3), ctx).activity;
-    assert.equal(commit.payload.units, 3);
-    assert.match(commit.id, /^act:rest:PushEvent:\d+$/);
-    assert.equal(normalizeEvent(review(2), ctx).activity.payload.attribution, 'reviewed');
-  });
+    )
+    assert.deepEqual(kinds, ['commit', 'pr_opened', 'pr_merged', 'pr_reviewed', 'issue_opened', 'issue_closed'])
+    const commit = normalizeEvent(push(3), ctx).activity
+    assert.equal(commit.payload.units, 3)
+    assert.match(commit.id, /^act:rest:PushEvent:\d+$/)
+    assert.equal(normalizeEvent(review(2), ctx).activity.payload.attribution, 'reviewed')
+  })
 
   it('excludes bots, other people, tag pushes, empty pushes, merges and other events', () => {
-    const reason = (e) => normalizeEvent(e, ctx).excluded;
-    assert.equal(reason(push(1, undefined, { actor: 'dependabot[bot]' })), 'bot');
-    assert.equal(reason(push(1, undefined, { actor: 'someone-else' })), 'not-own');
-    assert.equal(reason(ev('PushEvent', { ref: 'refs/tags/v1.0.0', size: 1, distinctSize: 1 })), 'tag-push');
-    assert.equal(reason(ev('PushEvent', { ref: 'refs/heads/main', size: 2, distinctSize: 0 })), 'empty-push');
+    const reason = (e) => normalizeEvent(e, ctx).excluded
+    assert.equal(reason(push(1, undefined, { actor: 'dependabot[bot]' })), 'bot')
+    assert.equal(reason(push(1, undefined, { actor: 'someone-else' })), 'not-own')
+    assert.equal(reason(ev('PushEvent', { ref: 'refs/tags/v1.0.0', size: 1, distinctSize: 1 })), 'tag-push')
+    assert.equal(reason(ev('PushEvent', { ref: 'refs/heads/main', size: 2, distinctSize: 0 })), 'empty-push')
     assert.equal(
       reason(
         ev('PushEvent', {
@@ -117,7 +117,7 @@ describe('normalize', () => {
         }),
       ),
       'merge-only',
-    );
+    )
     assert.equal(
       normalizeEvent(
         ev('PushEvent', {
@@ -130,52 +130,52 @@ describe('normalize', () => {
         ctx,
       ).activity.payload.units,
       1,
-    );
-    assert.equal(reason(ev('PullRequestEvent', { action: 'closed', merged: false })), 'unsupported');
-    assert.equal(reason(ev('WatchEvent', {})), 'unsupported');
-  });
+    )
+    assert.equal(reason(ev('PullRequestEvent', { action: 'closed', merged: false })), 'unsupported')
+    assert.equal(reason(ev('WatchEvent', {})), 'unsupported')
+  })
 
   it('uses the local date of the configured timezone', () => {
-    assert.equal(localDate('2026-12-06T20:00:00Z', 'Asia/Kolkata'), '2026-12-07');
-    assert.equal(localDate('2026-12-06T20:00:00Z', 'America/Los_Angeles'), '2026-12-06');
-    const a = normalizeEvent(push(1, '2026-12-06T20:00:00Z'), { username: USER, timezone: 'Asia/Kolkata' }).activity;
-    assert.equal(a.payload.localDate, '2026-12-07');
-  });
+    assert.equal(localDate('2026-12-06T20:00:00Z', 'Asia/Kolkata'), '2026-12-07')
+    assert.equal(localDate('2026-12-06T20:00:00Z', 'America/Los_Angeles'), '2026-12-06')
+    const a = normalizeEvent(push(1, '2026-12-06T20:00:00Z'), { username: USER, timezone: 'Asia/Kolkata' }).activity
+    assert.equal(a.payload.localDate, '2026-12-07')
+  })
 
   it('dedupes by id and orders by (occurredAt, id)', () => {
-    const later = push(1, '2026-12-06T12:00:00Z', { id: 1 });
-    const earlier = push(1, '2026-12-06T08:00:00Z', { id: 2 });
-    const { activities, excluded } = normalizeEvents([later, earlier, later, ev('WatchEvent', {})], ctx);
+    const later = push(1, '2026-12-06T12:00:00Z', { id: 1 })
+    const earlier = push(1, '2026-12-06T08:00:00Z', { id: 2 })
+    const { activities, excluded } = normalizeEvents([later, earlier, later, ev('WatchEvent', {})], ctx)
     assert.deepEqual(
       activities.map((a) => a.id),
       ['act:rest:PushEvent:2', 'act:rest:PushEvent:1'],
-    );
-    assert.deepEqual(excluded, { unsupported: 1 });
-  });
-});
+    )
+    assert.deepEqual(excluded, { unsupported: 1 })
+  })
+})
 
 describe('award rules', () => {
   it('commit XP: 10 for the first 20 a day, 1 for the next 20, then 0', () => {
-    assert.equal(commitXp(0, 1), 10);
-    assert.equal(commitXp(0, 20), 200);
-    assert.equal(commitXp(0, 25), 205);
-    assert.equal(commitXp(38, 5), 2);
-    assert.equal(commitXp(40, 3), 0);
-  });
+    assert.equal(commitXp(0, 1), 10)
+    assert.equal(commitXp(0, 20), 200)
+    assert.equal(commitXp(0, 25), 205)
+    assert.equal(commitXp(38, 5), 2)
+    assert.equal(commitXp(40, 3), 0)
+  })
 
   it('streak multiplier is 1 + 0.05 per day, capped at 2.0', () => {
-    const dates = new Set(Array.from({ length: 9 }, (_, i) => `2026-12-0${i + 1}`));
-    assert.equal(streakDays(dates, '2026-12-09'), 9);
-    assert.equal(streakDays(dates, '2026-12-10'), 0);
-    assert.equal(streakMultiplier(9), 1.45);
-    assert.equal(streakMultiplier(30), 2);
-  });
-});
+    const dates = new Set(Array.from({ length: 9 }, (_, i) => `2026-12-0${i + 1}`))
+    assert.equal(streakDays(dates, '2026-12-09'), 9)
+    assert.equal(streakDays(dates, '2026-12-10'), 0)
+    assert.equal(streakMultiplier(9), 1.45)
+    assert.equal(streakMultiplier(30), 2)
+  })
+})
 
 describe('runSync', () => {
   it('writes activities and awards, and returns a sync report', async () => {
-    const store = memoryStore();
-    const phases = [];
+    const store = memoryStore()
+    const phases = []
     const result = await sync(
       [
         push(2, '2026-12-06T09:00:00Z'),
@@ -187,9 +187,9 @@ describe('runSync', () => {
       {
         onProgress: (p) => phases.push(p.phase),
       },
-    );
-    assert.equal(result.newActivities, 4);
-    assert.equal(result.duplicatesSkipped, 0);
+    )
+    assert.equal(result.newActivities, 4)
+    assert.equal(result.duplicatesSkipped, 0)
     // all on one day → 1-day streak → multiplier 1.05
     assert.deepEqual(
       result.awards.map((a) => [a.kind, a.baseXp, a.multiplier, a.awardedXp]),
@@ -199,26 +199,26 @@ describe('runSync', () => {
         ['pr_reviewed', 15, 1.05, 16],
         ['issue_closed', 10, 1.05, 11],
       ],
-    );
-    assert.equal(result.xpAwarded, 64);
-    assert.equal(phases.at(-1), 'done');
+    )
+    assert.equal(result.xpAwarded, 64)
+    assert.equal(phases.at(-1), 'done')
     assert.deepEqual(
       store.journal.map((e) => e.type),
       ['activity', 'xp_award', 'activity', 'xp_award', 'activity', 'xp_award', 'activity', 'xp_award'],
-    );
-  });
+    )
+  })
 
   it('a second sync of the same events awards nothing', async () => {
-    const store = memoryStore();
-    const events = [push(3), prMerged(9)];
-    await sync(events, store);
-    const before = store.entries();
-    const again = await sync(events, store);
-    assert.equal(again.newActivities, 0);
-    assert.equal(again.xpAwarded, 0);
-    assert.equal(again.duplicatesSkipped, 2);
-    assert.deepEqual(store.entries(), before);
-  });
+    const store = memoryStore()
+    const events = [push(3), prMerged(9)]
+    await sync(events, store)
+    const before = store.entries()
+    const again = await sync(events, store)
+    assert.equal(again.newActivities, 0)
+    assert.equal(again.xpAwarded, 0)
+    assert.equal(again.duplicatesSkipped, 2)
+    assert.deepEqual(store.entries(), before)
+  })
 
   it('ids survive reruns and API order does not change awards', async () => {
     const events = [
@@ -227,113 +227,113 @@ describe('runSync', () => {
       push(4, '2026-12-05T18:00:00Z'),
       prMerged(3, '2026-12-05T12:00:00Z'),
       review(4, '2026-12-06T09:00:00Z'),
-    ];
-    const a = memoryStore();
-    const b = memoryStore();
-    await sync(events, a);
-    await sync([...events].reverse(), b);
-    assert.deepEqual(b.entries(), a.entries());
-  });
+    ]
+    const a = memoryStore()
+    const b = memoryStore()
+    await sync(events, a)
+    await sync([...events].reverse(), b)
+    assert.deepEqual(b.entries(), a.entries())
+  })
 
   it('applies the daily commit cap across syncs', async () => {
-    const store = memoryStore();
-    await sync([push(15, '2026-12-06T09:00:00Z')], store);
-    const second = await sync([push(10, '2026-12-06T15:00:00Z')], store);
-    assert.equal(second.awards[0].baseXp, 5 * 10 + 5 * 1);
-  });
+    const store = memoryStore()
+    await sync([push(15, '2026-12-06T09:00:00Z')], store)
+    const second = await sync([push(10, '2026-12-06T15:00:00Z')], store)
+    assert.equal(second.awards[0].baseXp, 5 * 10 + 5 * 1)
+  })
 
   it('corrects an earlier award when a late activity lengthens its streak', async () => {
-    const late = push(5, '2026-12-06T10:00:00Z', { id: 1 });
-    const earlier = push(1, '2026-12-05T10:00:00Z', { id: 2 });
+    const late = push(5, '2026-12-06T10:00:00Z', { id: 1 })
+    const earlier = push(1, '2026-12-05T10:00:00Z', { id: 2 })
     const xp = (store) =>
-      store.journal.filter((e) => e.payload.awardedXp !== undefined).reduce((n, e) => n + e.payload.awardedXp, 0);
+      store.journal.filter((e) => e.payload.awardedXp !== undefined).reduce((n, e) => n + e.payload.awardedXp, 0)
 
-    const store = memoryStore();
-    await sync([late], store);
-    const award = store.journal.find((e) => e.type === 'xp_award');
-    assert.equal(award.payload.multiplier, 1.05);
-    const original = structuredClone(award);
+    const store = memoryStore()
+    await sync([late], store)
+    const award = store.journal.find((e) => e.type === 'xp_award')
+    assert.equal(award.payload.multiplier, 1.05)
+    const original = structuredClone(award)
 
-    const second = await sync([late, earlier], store);
-    const [correction] = store.journal.filter((e) => e.type === 'xp_correction');
+    const second = await sync([late, earlier], store)
+    const [correction] = store.journal.filter((e) => e.type === 'xp_correction')
     assert.deepEqual(
       store.journal.find((e) => e.id === award.id),
       original,
       'the award itself is never edited',
-    );
-    assert.equal(correction.payload.awardId, award.id);
-    assert.equal(correction.payload.previousMultiplier, 1.05);
-    assert.equal(correction.payload.multiplier, 1.1);
-    assert.equal(correction.payload.awardedXp, 2);
-    assert.equal(second.xpAwarded, 11 + 2, 'the new activity, plus the correction');
+    )
+    assert.equal(correction.payload.awardId, award.id)
+    assert.equal(correction.payload.previousMultiplier, 1.05)
+    assert.equal(correction.payload.multiplier, 1.1)
+    assert.equal(correction.payload.awardedXp, 2)
+    assert.equal(second.xpAwarded, 11 + 2, 'the new activity, plus the correction')
 
-    const together = memoryStore();
-    await sync([late, earlier], together);
-    assert.equal(xp(store), xp(together), 'same total as processing both together');
+    const together = memoryStore()
+    await sync([late, earlier], together)
+    assert.equal(xp(store), xp(together), 'same total as processing both together')
 
-    const size = store.journal.length;
-    const rerun = await sync([late, earlier], store);
-    assert.equal(rerun.xpAwarded, 0);
-    assert.equal(store.journal.length, size);
-  });
+    const size = store.journal.length
+    const rerun = await sync([late, earlier], store)
+    assert.equal(rerun.xpAwarded, 0)
+    assert.equal(store.journal.length, size)
+  })
 
   it('creates one battle per merged PR, after its activity and award', async () => {
-    const store = memoryStore();
-    let calls = 0;
+    const store = memoryStore()
+    let calls = 0
     const resolveBattle = (activity) => {
-      calls += 1;
-      return { outcome: 'win', seed: 7, prNumber: activity.payload.details.prNumber };
-    };
-    const merged = prMerged(11, '2026-12-06T10:00:00Z', { id: 1 });
-    const mergedAgain = prMerged(11, '2026-12-06T10:05:00Z', { id: 2 }); // GitHub reported it twice
-    const result = await sync([merged, mergedAgain], store, { resolveBattle });
-    assert.equal(calls, 1);
+      calls += 1
+      return { outcome: 'win', seed: 7, prNumber: activity.payload.details.prNumber }
+    }
+    const merged = prMerged(11, '2026-12-06T10:00:00Z', { id: 1 })
+    const mergedAgain = prMerged(11, '2026-12-06T10:05:00Z', { id: 2 }) // GitHub reported it twice
+    const result = await sync([merged, mergedAgain], store, { resolveBattle })
+    assert.equal(calls, 1)
     assert.deepEqual(
       result.battles.map((b) => b.id),
       ['battle:PR_11'],
-    );
+    )
     assert.deepEqual(
       store.journal.map((e) => e.type),
       ['activity', 'xp_award', 'battle', 'activity', 'xp_award'],
-    );
-    const rerun = await sync([merged, mergedAgain], store, { resolveBattle });
-    assert.equal(rerun.battles.length, 0);
-    assert.equal(calls, 1);
-  });
+    )
+    const rerun = await sync([merged, mergedAgain], store, { resolveBattle })
+    assert.equal(rerun.battles.length, 0)
+    assert.equal(calls, 1)
+  })
 
   it('a merge synced without a resolver gets its battle on a later sync', async () => {
-    const store = memoryStore();
-    const merged = prMerged(12, '2026-12-06T10:00:00Z', { id: 31 });
-    await sync([merged], store);
-    assert.equal(store.journal.filter((e) => e.type === 'battle').length, 0);
-    const resolveBattle = () => ({ outcome: 'win', seed: 1 });
-    const later = await sync([], store, { resolveBattle });
+    const store = memoryStore()
+    const merged = prMerged(12, '2026-12-06T10:00:00Z', { id: 31 })
+    await sync([merged], store)
+    assert.equal(store.journal.filter((e) => e.type === 'battle').length, 0)
+    const resolveBattle = () => ({ outcome: 'win', seed: 1 })
+    const later = await sync([], store, { resolveBattle })
     assert.deepEqual(
       later.battles.map((b) => b.id),
       ['battle:PR_12'],
-    );
-    const again = await sync([merged], store, { resolveBattle });
-    assert.equal(again.battles.length, 0, 'still one battle per PR');
-  });
+    )
+    const again = await sync([merged], store, { resolveBattle })
+    assert.equal(again.battles.length, 0, 'still one battle per PR')
+  })
 
   it('a recorded private merge reaches the resolver only when the run opts in', async () => {
-    const store = memoryStore();
-    const priv = { ...prMerged(13, '2026-12-06T10:00:00Z', { id: 51 }), visibility: 'private' };
-    await sync([priv], store, { includePrivate: true });
-    let calls = 0;
+    const store = memoryStore()
+    const priv = { ...prMerged(13, '2026-12-06T10:00:00Z', { id: 51 }), visibility: 'private' }
+    await sync([priv], store, { includePrivate: true })
+    let calls = 0
     const resolveBattle = () => {
-      calls += 1;
-      return { outcome: 'win', seed: 1 };
-    };
-    const publicRun = await sync([], store, { resolveBattle });
-    assert.equal(calls, 0);
-    assert.equal(publicRun.battles.length, 0);
-    const optedIn = await sync([], store, { resolveBattle, includePrivate: true });
-    assert.equal(optedIn.battles.length, 1);
-  });
+      calls += 1
+      return { outcome: 'win', seed: 1 }
+    }
+    const publicRun = await sync([], store, { resolveBattle })
+    assert.equal(calls, 0)
+    assert.equal(publicRun.battles.length, 0)
+    const optedIn = await sync([], store, { resolveBattle, includePrivate: true })
+    assert.equal(optedIn.battles.length, 1)
+  })
 
   it('a merge recorded without its PR node id is settled when a later batch brings it', async () => {
-    const store = memoryStore();
+    const store = memoryStore()
     const bare = ev(
       'PullRequestEvent',
       { action: 'closed', number: 14, title: 'PR 14', merged: true },
@@ -341,22 +341,61 @@ describe('runSync', () => {
       {
         id: 61,
       },
-    );
-    await sync([bare], store);
-    const full = prMerged(14, '2026-12-06T10:00:00Z', { id: 61 });
-    const resolveBattle = () => ({ outcome: 'win', seed: 1 });
-    const later = await sync([full], store, { resolveBattle });
-    assert.equal(later.newActivities, 0, 'still one activity');
+    )
+    await sync([bare], store)
+    const full = prMerged(14, '2026-12-06T10:00:00Z', { id: 61 })
+    const resolveBattle = () => ({ outcome: 'win', seed: 1 })
+    const later = await sync([full], store, { resolveBattle })
+    assert.equal(later.newActivities, 0, 'still one activity')
     assert.deepEqual(
       later.battles.map((b) => b.id),
       ['battle:PR_14'],
-    );
-  });
+    )
+  })
+
+  it('a sparse copy of a recorded merge does not hide its PR node id', async () => {
+    const store = memoryStore()
+    const full = prMerged(15, '2026-12-06T10:00:00Z', { id: 71 })
+    await sync([full], store)
+    const sparse = ev(
+      'PullRequestEvent',
+      { action: 'closed', number: 15, title: 'PR 15', merged: true },
+      '2026-12-06T10:00:00Z',
+      { id: 71 },
+    )
+    const result = await sync([sparse], store, { resolveBattle: () => ({ outcome: 'win', seed: 1 }) })
+    assert.deepEqual(
+      result.battles.map((b) => b.id),
+      ['battle:PR_15'],
+    )
+  })
+
+  it('async observers that reject in any phase neither cancel the run nor go unhandled', async () => {
+    const unhandled = []
+    const onUnhandled = (e) => unhandled.push(e)
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const result = await runSync({
+        client: fakeClient([push(1)]),
+        store: memoryStore(),
+        username: USER,
+        clock,
+        onProgress: async () => {
+          throw new Error('async observer broke')
+        },
+      })
+      assert.equal(result.newActivities, 1)
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.deepEqual(unhandled, [])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
 
   it('an async done observer that rejects does not fail the run or go unhandled', async () => {
-    const unhandled = [];
-    const onUnhandled = (e) => unhandled.push(e);
-    process.on('unhandledRejection', onUnhandled);
+    const unhandled = []
+    const onUnhandled = (e) => unhandled.push(e)
+    process.on('unhandledRejection', onUnhandled)
     try {
       const result = await runSync({
         client: fakeClient([push(1)]),
@@ -364,100 +403,100 @@ describe('runSync', () => {
         username: USER,
         clock,
         onProgress: async (p) => {
-          if (p.phase === 'done') throw new Error('async observer broke');
+          if (p.phase === 'done') throw new Error('async observer broke')
         },
-      });
-      assert.equal(result.newActivities, 1);
-      await new Promise((resolve) => setImmediate(resolve));
-      assert.deepEqual(unhandled, []);
+      })
+      assert.equal(result.newActivities, 1)
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.deepEqual(unhandled, [])
     } finally {
-      process.off('unhandledRejection', onUnhandled);
+      process.off('unhandledRejection', onUnhandled)
     }
-  });
+  })
 
   it('closing, reopening and closing an issue again earns XP once', async () => {
-    const store = memoryStore();
-    const first = await sync([issue('closed', 9, '2026-12-06T09:00:00Z')], store);
+    const store = memoryStore()
+    const first = await sync([issue('closed', 9, '2026-12-06T09:00:00Z')], store)
     const second = await sync(
       [issue('reopened', 9, '2026-12-06T10:00:00Z'), issue('closed', 9, '2026-12-06T11:00:00Z')],
       store,
-    );
-    assert.equal(first.awards.length, 1);
-    assert.equal(second.newActivities, 1, 'the second closure is still recorded');
-    assert.equal(second.awards.length, 0);
+    )
+    assert.equal(first.awards.length, 1)
+    assert.equal(second.newActivities, 1, 'the second closure is still recorded')
+    assert.equal(second.awards.length, 0)
     const sameBatch = await sync(
       [issue('closed', 10, '2026-12-06T09:00:00Z'), issue('closed', 10, '2026-12-06T12:00:00Z')],
       memoryStore(),
-    );
-    assert.equal(sameBatch.awards.length, 1);
-  });
+    )
+    assert.equal(sameBatch.awards.length, 1)
+  })
 
   it('never corrects an award made under other rules', () => {
     const v2 = {
       ...defaultRules,
       award: (p, h) => {
-        const a = defaultRules.award(p, h);
-        return a && { ...a, meta: { ...a.meta, rulesVersion: 2 } };
+        const a = defaultRules.award(p, h)
+        return a && { ...a, meta: { ...a.meta, rulesVersion: 2 } }
       },
-    };
+    }
     const old = planEntries(normalized([push(1, '2026-12-06T10:00:00Z', { id: 41 })]), []).entries.map((e, i) => ({
       seq: i + 1,
       ...e,
-    }));
-    const late = planEntries(normalized([push(1, '2026-12-05T10:00:00Z', { id: 42 })]), old, { rules: v2 });
-    assert.equal(late.corrections.length, 0);
-    const same = planEntries(normalized([push(1, '2026-12-05T10:00:00Z', { id: 42 })]), old);
-    assert.equal(same.corrections.length, 1);
-  });
+    }))
+    const late = planEntries(normalized([push(1, '2026-12-05T10:00:00Z', { id: 42 })]), old, { rules: v2 })
+    assert.equal(late.corrections.length, 0)
+    const same = planEntries(normalized([push(1, '2026-12-05T10:00:00Z', { id: 42 })]), old)
+    assert.equal(same.corrections.length, 1)
+  })
 
   it('a clock that fails after the write does not fail the run', async () => {
-    const store = memoryStore();
-    let calls = 0;
+    const store = memoryStore()
+    let calls = 0
     const flaky = {
       now: () =>
         calls++
           ? (() => {
-              throw new Error('clock broke');
+              throw new Error('clock broke')
             })()
           : new Date('2026-12-07T12:00:00Z'),
-    };
-    const result = await runSync({ client: fakeClient([push(1)]), store, username: USER, clock: flaky });
-    assert.equal(result.finishedAt, result.startedAt);
-    assert.equal(result.newActivities, 1);
-  });
+    }
+    const result = await runSync({ client: fakeClient([push(1)]), store, username: USER, clock: flaky })
+    assert.equal(result.finishedAt, result.startedAt)
+    assert.equal(result.newActivities, 1)
+  })
 
   it('leaves local state untouched on network errors, rate limits and cancel', async () => {
-    const store = memoryStore();
-    await sync([push(1)], store);
-    const before = store.entries();
+    const store = memoryStore()
+    await sync([push(1)], store)
+    const before = store.entries()
 
     const failing = {
       listEvents: async () => {
-        throw new CommitQuestError('CQ_RATE_LIMIT', 'GitHub rate limit reached.');
+        throw new CommitQuestError('CQ_RATE_LIMIT', 'GitHub rate limit reached.')
       },
-    };
-    await assert.rejects(runSync({ client: failing, store, username: USER }), (e) => e.code === 'CQ_RATE_LIMIT');
+    }
+    await assert.rejects(runSync({ client: failing, store, username: USER }), (e) => e.code === 'CQ_RATE_LIMIT')
 
-    const controller = new AbortController();
+    const controller = new AbortController()
     const slow = {
       listEvents: async () => {
-        controller.abort();
-        return { events: [push(4)], notModified: false };
+        controller.abort()
+        return { events: [push(4)], notModified: false }
       },
-    };
+    }
     await assert.rejects(
       runSync({ client: slow, store, username: USER, signal: controller.signal }),
       (e) => e.code === 'CQ_CANCELLED' && e.exitCode === 130,
-    );
-    assert.deepEqual(store.entries(), before);
-    assert.equal(store.transactions, 1, 'no write was attempted');
-  });
+    )
+    assert.deepEqual(store.entries(), before)
+    assert.equal(store.transactions, 1, 'no write was attempted')
+  })
 
   it('honours a cancel raised from the progress callback at the award phase', async () => {
-    const store = memoryStore();
-    await sync([push(1)], store);
-    const before = store.entries();
-    const controller = new AbortController();
+    const store = memoryStore()
+    await sync([push(1)], store)
+    const before = store.entries()
+    const controller = new AbortController()
     await assert.rejects(
       runSync({
         client: fakeClient([push(4)]),
@@ -467,61 +506,61 @@ describe('runSync', () => {
         onProgress: (p) => p.phase === 'award' && controller.abort(),
       }),
       (e) => e.code === 'CQ_CANCELLED',
-    );
-    assert.deepEqual(store.entries(), before);
-  });
+    )
+    assert.deepEqual(store.entries(), before)
+  })
 
   it('a callback that throws at save leaves nothing written', async () => {
-    const store = memoryStore();
-    await sync([push(1)], store);
-    const before = store.entries();
+    const store = memoryStore()
+    await sync([push(1)], store)
+    const before = store.entries()
     const cancel = (p) => {
-      if (p.phase === 'save') throw new CommitQuestError('CQ_CANCELLED', 'Cancelled by the caller.');
-    };
+      if (p.phase === 'save') throw new CommitQuestError('CQ_CANCELLED', 'Cancelled by the caller.')
+    }
     await assert.rejects(
       runSync({ client: fakeClient([push(4)]), store, username: USER, onProgress: cancel }),
       (e) => e.code === 'CQ_CANCELLED',
-    );
-    assert.deepEqual(store.entries(), before);
-  });
+    )
+    assert.deepEqual(store.entries(), before)
+  })
 
   it('a callback that throws at done does not fail a committed run', async () => {
-    const store = memoryStore();
+    const store = memoryStore()
     const result = await runSync({
       client: fakeClient([push(2)]),
       store,
       username: USER,
       onProgress: (p) => {
-        if (p.phase === 'done') throw new Error('observer broke');
+        if (p.phase === 'done') throw new Error('observer broke')
       },
-    });
-    assert.equal(result.newActivities, 1);
-    assert.equal(store.journal.filter((e) => e.type === 'activity').length, 1);
-  });
+    })
+    assert.equal(result.newActivities, 1)
+    assert.equal(store.journal.filter((e) => e.type === 'activity').length, 1)
+  })
 
   it('handles 304 Not Modified without writing', async () => {
-    const store = memoryStore();
-    const result = await runSync({ client: fakeClient([push(1)], { notModified: true }), store, username: USER });
-    assert.equal(result.notModified, true);
-    assert.equal(result.fetched.pages, 0);
-    assert.equal(store.transactions, 0);
-  });
+    const store = memoryStore()
+    const result = await runSync({ client: fakeClient([push(1)], { notModified: true }), store, username: USER })
+    assert.equal(result.notModified, true)
+    assert.equal(result.fetched.pages, 0)
+    assert.equal(store.transactions, 0)
+  })
 
   it('asks for at most 3 pages and bypasses the ETag on force', async () => {
-    const client = fakeClient([]);
-    await runSync({ client, store: memoryStore(), username: USER, maxPages: 10, force: true, includePrivate: true });
-    assert.deepEqual(client.calls[0], { username: USER, includePrivate: true, maxPages: 3, etag: '' });
-  });
+    const client = fakeClient([])
+    await runSync({ client, store: memoryStore(), username: USER, maxPages: 10, force: true, includePrivate: true })
+    assert.deepEqual(client.calls[0], { username: USER, includePrivate: true, maxPages: 3, etag: '' })
+  })
 
   it('planEntries is pure and skips what the journal already has', () => {
     const { activities } = normalizeEvents([push(2, '2026-12-06T09:00:00Z', { id: 1 })], {
       username: USER,
       timezone: 'UTC',
-    });
-    const first = planEntries(activities, []);
-    const journal = first.entries.map((e, i) => ({ seq: i + 1, ...e }));
-    const second = planEntries(activities, journal);
-    assert.equal(second.entries.length, 0);
-    assert.equal(second.duplicates, 1);
-  });
-});
+    })
+    const first = planEntries(activities, [])
+    const journal = first.entries.map((e, i) => ({ seq: i + 1, ...e }))
+    const second = planEntries(activities, journal)
+    assert.equal(second.entries.length, 0)
+    assert.equal(second.duplicates, 1)
+  })
+})
