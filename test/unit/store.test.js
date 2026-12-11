@@ -665,13 +665,23 @@ describe('store: review fixes', () => {
       )
     })
 
-    it('accepts a private PR identity only with its private flag', async () => {
+    it('records a private mark for a recorded activity, with no change to state', async () => {
       const store = openStore({ dataDir: dir, clock: clock() })
       await store.write(pushEvent(1))
-      const priv = (payload) => ({ type: 'pr_identity', id: 'pr-id:act:rest:1:private', payload })
-      await rejectsWith(store.write([priv({ activityId: 'act:rest:1', prNodeId: 'PR_1' })]), 'CQ_STATE_CONFLICT')
-      const ok = await store.write([priv({ activityId: 'act:rest:1', prNodeId: 'PR_1', private: true })])
-      assert.equal(ok.appended.length, 1)
+      const before = store.load().state
+      const mark = (activityId, id = `private:${activityId}`) => ({ type: 'private_mark', id, payload: { activityId } })
+      await rejectsWith(store.write([mark('act:none')]), 'CQ_STATE_CONFLICT')
+      await rejectsWith(store.write([mark('act:rest:1', 'private:act:rest:2')]), 'CQ_STATE_CONFLICT')
+      assert.equal((await store.write([mark('act:rest:1')])).appended.length, 1)
+      assert.equal((await store.write([mark('act:rest:1')])).appended.length, 0, 'a retry is skipped')
+      const after = store.load().state
+      assert.deepEqual({ ...after, meta: before.meta, derivedFingerprint: before.derivedFingerprint }, before)
+      await rejectsWith(
+        store.write([
+          { type: 'pr_identity', id: 'pr-id:act:rest:1:private', payload: { activityId: 'act:rest:1', prNodeId: 'P' } },
+        ]),
+        'CQ_STATE_CONFLICT',
+      )
     })
 
     it('applies the xp_correction entries sync writes', async () => {
@@ -1139,6 +1149,41 @@ describe('store: review fixes', () => {
       )
     })
 
+    it('does not trust a snapshot whose item quantity differs from the journal', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() })
+      await store.write([{ type: 'item_grant', id: 'item:a', payload: { itemId: 'gem', quantity: 1 } }])
+      const snap = snapshotOnDisk()
+      const items = snap.inventory.items.map((i) => ({ ...i, quantity: 99 }))
+      writeFileSync(join(dir, 'state.json'), JSON.stringify({ ...snap, inventory: { ...snap.inventory, items } }))
+      rmSync(join(dir, 'state.json.bak'), { force: true })
+      const { state, recovery } = openStore({ dataDir: dir, clock: clock() }).load()
+      assert.equal(state.inventory.items[0].quantity, 1)
+      assert.equal(recovery.source, 'journal')
+    })
+
+    it('keeps a migration that reshapes a journaled value, and journals it on the next write', async () => {
+      await openStore({ dataDir: dir, clock: clock() }).write(pushEvent(1), { streak: { days: 3 } }, 'op-1')
+      const rename = {
+        from: 1,
+        to: 2,
+        migrate: (s) => ({ ...s, schemaVersion: 2, streak: s.streak && { currentDays: s.streak.days } }),
+      }
+      const store = openStore({ dataDir: dir, clock: clock(), migrations: [rename], schemaVersion: 2 })
+      const loaded = store.load()
+      assert.equal(loaded.recovery.source, 'snapshot', 'the migrated snapshot is kept')
+      assert.deepEqual(loaded.state.streak, { currentDays: 3 })
+      await store.write(pushEvent(2))
+      assert.ok(store.entries().some((e) => e.id === 'set:migration:2'))
+      rmSync(join(dir, 'state.json'))
+      rmSync(join(dir, 'state.json.bak'), { force: true })
+      const rebuilt = openStore({ dataDir: dir, clock: clock(), migrations: [rename], schemaVersion: 2 }).load()
+      assert.equal(rebuilt.recovery.source, 'journal')
+      assert.deepEqual(rebuilt.state.streak, { currentDays: 3 }, 'a replay now gives the migrated value')
+      const reread = openStore({ dataDir: dir, clock: clock(), migrations: [rename], schemaVersion: 2 })
+      await reread.write(pushEvent(3))
+      assert.equal(reread.load().recovery.source, 'snapshot', 'and the next snapshot matches the journal')
+    })
+
     it('keeps a valid snapshot that a migration reshaped', async () => {
       await openStore({ dataDir: dir, clock: clock() }).write([
         { type: 'item_grant', id: 'item:a', payload: { itemId: 'gem', quantity: 1 } },
@@ -1219,6 +1264,24 @@ describe('store: review fixes', () => {
       } finally {
         untrack()
       }
+    })
+
+    it('a retry, even in a new process, syncs the folder path a failed first save left', posixOnly, async () => {
+      const dataDir = join(dir, 'a', 'b')
+      trackSyncs(join(dir, 'a'))
+      try {
+        await assert.rejects(openStore({ dataDir, clock: clock() }).write(pushEvent(1)), (e) => e.code === 'CQ_UNKNOWN')
+      } finally {
+        untrack()
+      }
+      assert.ok(existsSync(dataDir), 'the folders exist now, so the retry creates nothing')
+      const synced = trackSyncs()
+      try {
+        await openStore({ dataDir, clock: clock() }).write(pushEvent(1))
+      } finally {
+        untrack()
+      }
+      for (const d of [dir, join(dir, 'a')]) assert.ok(synced.includes(d), `${d} synced on the retry`)
     })
 
     it('a new journal file whose folder cannot be synced is an unknown outcome', posixOnly, async () => {

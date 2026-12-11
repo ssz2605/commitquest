@@ -128,6 +128,7 @@ export function applyEntry(state, entry) {
     }
     case 'adjustment': // audit record; the XP itself is an xp_award with entryType "adjustment"
     case 'pr_identity': // read by sync to plan a battle; no state of its own
+    case 'private_mark': // read by sync to keep private activity private; no state of its own
     case 'snapshot':
       break
     default:

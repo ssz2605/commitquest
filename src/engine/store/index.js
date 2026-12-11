@@ -84,7 +84,7 @@ export function openStore({
    * journal line and back up before migrating. Damaged snapshots are only listed: the transaction moves them
    * aside once its write has committed, so a refused write leaves the data folder as it found it.
    * @param {{ repair?: boolean }} [options]
-   * @returns {{ state: StoreState|null, recovery: Recovery }}
+   * @returns {{ state: StoreState|null, recovery: Recovery, migratedSet: Record<string, unknown> }}
    */
   function readState({ repair = false } = {}) {
     // Snapshot first: a writer that finishes between the two reads can only leave the snapshot behind the
@@ -95,12 +95,26 @@ export function openStore({
     const setKeys = [
       ...new Set(entries.flatMap((e) => (e.type === 'state_set' ? Object.keys(e.payload.values ?? {}) : []))),
     ]
-    /** @param {StoreState} s */
-    const journalOwned = (s) => ({
+    /** @param {string[]} list */
+    const sorted = (list) => [...list].sort()
+    /**
+     * Every fact the journal records, by identity and count, and nothing a migration may add (a field on items,
+     * a new slot): XP, counters, items and their quantities, equipped items, achievements, quest claims, buffs and
+     * battles. Settable values are compared only when no migration ran, since a migration may reshape them.
+     * @param {StoreState} s @param {boolean} withSet
+     */
+    const journalFacts = (s, withSet) => ({
       xp: s.xp.total,
       counters: s.counters,
-      battles: s.battles.counters,
-      set: Object.fromEntries(setKeys.map((k) => [k, /** @type {any} */ (s)[k] ?? null])),
+      battles: { counters: s.battles.counters, recent: s.battles.recent.map((b) => b.id ?? null) },
+      items: sorted(s.inventory.items.map((i) => JSON.stringify([i.itemId, i.quantity]))),
+      equipped: sorted(
+        Object.entries(s.inventory.equipped).flatMap(([slot, item]) => (item ? [`${slot}=${item}`] : [])),
+      ),
+      achievements: sorted(s.achievements.unlocked.map((a) => a.id)),
+      quests: sorted(s.quests.claims.map((q) => JSON.stringify([q.questId, q.periodKey]))),
+      buffs: sorted(s.buffs.map((b) => b.id)),
+      set: withSet ? Object.fromEntries(setKeys.map((k) => [k, /** @type {any} */ (s)[k] ?? null])) : null,
     })
     /** @type {StoreState | null | undefined} */
     let rebuilt
@@ -148,14 +162,24 @@ export function openStore({
         })
         continue
       }
-      // The journal is the truth for what it alone decides: XP, the counters, and any character, streak or
-      // coverage it has set. A snapshot that disagrees there is wrong even at the journal's tip, so it is not used.
-      // Shapes a migration adds (a field on items, say) are not compared: a replay doesn't migrate what it
-      // re-creates, so they would differ on a valid snapshot. A journal that can't replay leaves nothing to compare.
+      // The journal is the truth for every fact it records (PRD: rebuild from journal equals snapshot). A snapshot
+      // that disagrees on one is wrong even at the journal's tip, so it is not used. A journal that can't replay
+      // from the start leaves nothing to compare.
       const truth = rebuild()
-      if (truth && !isDeepStrictEqual(journalOwned(folded), journalOwned(truth))) {
+      const migrated = applied.length > 0
+      if (truth && !isDeepStrictEqual(journalFacts(folded, !migrated), journalFacts(truth, !migrated))) {
         damaged.push({ file: candidate.file, problem: 'it does not match the journal' })
         continue
+      }
+      // A migration may reshape settable values the journal holds in their old shape. The next write journals the
+      // migrated values, so a later replay of the journal gives the same state.
+      /** @type {Record<string, unknown>} */
+      const migratedSet = {}
+      if (migrated && truth) {
+        for (const key of SETTABLE) {
+          const value = /** @type {any} */ (folded)[key] ?? null
+          if (!isDeepStrictEqual(value, /** @type {any} */ (truth)[key] ?? null)) migratedSet[key] = value
+        }
       }
       if (applied.length && repair) {
         copyFileSync(join(dataDir, candidate.file), join(dataDir, `${STATE_FILE}.bak.${applied[0]}`))
@@ -163,7 +187,7 @@ export function openStore({
       recovery.migratedFrom = applied
       recovery.source = candidate.file === STATE_FILE ? 'snapshot' : 'backup'
       recovery.replayed = tail.length
-      return { state: folded, recovery }
+      return { state: folded, recovery, migratedSet }
     }
 
     if (!base) {
@@ -178,14 +202,14 @@ export function openStore({
             },
           )
         }
-        return { state: null, recovery }
+        return { state: null, recovery, migratedSet: {} }
       }
       base = freshState()
       recovery.source = 'journal'
     }
 
     recovery.replayed = entries.length
-    return { state: foldEntries(entries, /** @type {StoreState} */ (base)), recovery }
+    return { state: foldEntries(entries, /** @type {StoreState} */ (base)), recovery, migratedSet: {} }
   }
 
   /**
@@ -193,33 +217,49 @@ export function openStore({
    * lock, it can see a write whose fsync has not finished; if that fsync then fails, the write is cut back off
    * and the next load no longer shows it. Use it to display state, and decide what to write inside a transaction.
    */
-  const load = () => readState()
+  const load = () => {
+    const { state, recovery } = readState()
+    return { state, recovery }
+  }
+
+  /**
+   * Make the data folder's path durable: fsync every ancestor directory, so a power loss can't unlink a folder
+   * holding an acknowledged save. Done once per store, whether or not this run created the folders, so a retry
+   * (even in a new process) after a failed sync still completes it. An ancestor we can't open is not one we
+   * created, so its own durability is not ours to establish.
+   */
+  let pathDurable = false
+  function syncPath() {
+    if (pathDurable) return
+    try {
+      for (let dir = dirname(resolve(dataDir)); ; dir = dirname(dir)) {
+        try {
+          syncDir(dir)
+        } catch (err) {
+          const code = /** @type {any} */ (err)?.code
+          if (code !== 'EACCES' && code !== 'EPERM') throw err
+        }
+        if (dirname(dir) === dir) break
+      }
+    } catch (err) {
+      throw new CommitQuestError('CQ_UNKNOWN', 'The data folder could not be synced to disk, so nothing was saved.', {
+        hint: 'Check that the disk is healthy and the folder is writable, then run the command again.',
+        cause: err,
+      })
+    }
+    pathDurable = true
+  }
 
   /**
    * Run `fn` under the lock and persist what it returns.
    * @param {(state: StoreState|null) => WritePlan | void | Promise<WritePlan | void>} fn
    */
   async function transaction(fn) {
-    const createdDir = mkdirSync(dataDir, { recursive: true })
-    // Every directory this created must be linked durably into its parent, not just the first one: otherwise a
-    // power loss can leave the journal and snapshot unreachable. The data folder itself is synced when the
-    // journal file is created in it.
-    if (createdDir) {
-      try {
-        for (let dir = resolve(dataDir); ; dir = dirname(dir)) {
-          syncDir(dirname(dir))
-          if (dir === resolve(createdDir) || dirname(dir) === dir) break
-        }
-      } catch (err) {
-        throw new CommitQuestError('CQ_UNKNOWN', 'The data folder could not be synced to disk, so nothing was saved.', {
-          hint: 'Check that the disk is healthy and the folder is writable, then run the command again.',
-          cause: err,
-        })
-      }
-    }
+    mkdirSync(dataDir, { recursive: true })
+    syncPath()
     const release = acquireLock(dataDir, { clock, staleMs: staleLockMs })
     try {
-      const { state, recovery } = readState()
+      const { state, recovery, migratedSet } = readState()
       const plan = (await fn(state ? structuredClone(state) : null)) ?? {}
       const set = plan.set ?? {}
       const refuse = (/** @type {string} */ message) =>
@@ -249,6 +289,10 @@ export function openStore({
         }
         const id = `set:op:${plan.setId}`
         planned.push({ type: 'state_set', id, payload: { values: json } })
+      }
+      // Settable values a migration reshaped are journaled once per schema version (see readState).
+      if (Object.keys(migratedSet).length) {
+        planned.push({ type: 'state_set', id: `set:migration:${schemaVersion}`, payload: { values: migratedSet } })
       }
       const { entries: appended, skipped } = journal.prepare(planned)
       let next
