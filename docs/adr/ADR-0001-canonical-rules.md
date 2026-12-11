@@ -83,7 +83,9 @@ tests must match the fixture.
   | Manual adjustment | `adj:<id>` |
   | Late-activity XP correction | `award-adj:<award id>:<new multiplier>` |
   | PR identity learned later | `pr-id:<activity id>` |
-  | Private copy of a recorded activity | `private:<activity id>` |
+  | PR details learned after that | `pr-id:<activity id>:details:<field,...>` |
+  | Private copy of an activity | `private:<activity id>` |
+  | Schema a newer store wrote with (store only) | `set:migration:<schema version>` |
 
 - Equip and unequip are state changes, not facts, but each operation still needs a stable id: the caller
   passes `equip:<operation id>`, generated once per user action and reused on retry, so a retried equip is
@@ -95,12 +97,16 @@ tests must match the fixture.
   that change. A retry is skipped instead of replayed over a newer value, and every new change applies, even
   one back to an earlier value. The id is never derived from the values.
 - A merge written before its PR node id was known gets a `pr_identity` entry when a later copy brings the id,
-  whether or not its battle settles in that sync. It changes no state and awards nothing; sync reads it to plan
-  the battle (`battle:<PR node id>`) on any later run. A node id from a private copy is kept only with the
-  private-activity opt-in.
+  whether or not its battle settles in that sync. It also keeps the details that copy added (lines changed, for
+  example), and while the battle is pending, details a later copy adds are kept in their own entry, named for the
+  fields it fills. These change no state and award nothing; sync reads them to plan and settle the battle
+  (`battle:<PR node id>`) on any later run, even one that fetches nothing. A node id or details from a private
+  copy are kept only with the private-activity opt-in.
 - Privacy is classified per activity and only ever tightens. A private copy of an activity recorded as public
   leaves a `private_mark` (`private:<activity id>`), with or without the opt-in and holding nothing from the
-  copy. Without the opt-in, an activity that is private by its record, a mark or a copy in the batch is not
+  copy. So does a private copy that a run without the opt-in refuses, though the activity itself is never
+  recorded: a later copy of the same event is then treated as private even if it says public, refused without
+  the opt-in and recorded as private with it. Without the opt-in, an activity that is private by its record, a mark or a copy in the batch is not
   passed to the award rules (no corrections) or to the battle resolver.
 
 *Rationale:* ids taken from the source make retries and repeated syncs idempotent without trusting the caller.
