@@ -14,7 +14,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { hostname, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { openStore, derivedView, foldEntries, emptyState } from '../../src/engine/store/index.js'
-import { acquireLock, LOCK_FILE } from '../../src/engine/store/lock.js'
+import { acquireLock, LOCK_FILE, RECOVER_FILE } from '../../src/engine/store/lock.js'
 import { runMigrations } from '../../src/engine/store/migrations.js'
 import { appendDurable, copyFileAtomic, writeAll, writeFileAtomic } from '../../src/engine/store/fsx.js'
 import { quarantine } from '../../src/engine/store/snapshot.js'
@@ -382,6 +382,39 @@ describe('store: lock', () => {
     release()
   })
 
+  it('keeps the recovery lock of a live recoverer however old it is, so it cannot be fenced out', () => {
+    const clock = fixedClock('2026-12-07T12:00:00.000Z')
+    writeFileSync(
+      join(dir, LOCK_FILE),
+      JSON.stringify({ pid: 1, host: 'another-machine', createdAt: '2026-12-07T11:00:00.000Z' }),
+    )
+    const mutex = join(dir, RECOVER_FILE)
+    writeFileSync(mutex, JSON.stringify({ pid: process.pid, host: hostname(), createdAt: '2026-12-07T11:00:00.000Z' }))
+    const old = new Date('2026-12-07T11:00:00.000Z')
+    fs.utimesSync(mutex, old, old)
+    assert.throws(
+      () => acquireLock(dir, { clock }),
+      (err) => err.code === 'CQ_LOCKED',
+    )
+    assert.ok(existsSync(mutex), 'a paused but live recoverer keeps its recovery lock')
+    assert.ok(existsSync(join(dir, LOCK_FILE)), 'and the stale lock is left for it')
+  })
+
+  it('clears a recovery lock whose owner is gone, then recovers the stale lock', () => {
+    const clock = fixedClock('2026-12-07T12:00:00.000Z')
+    writeFileSync(
+      join(dir, LOCK_FILE),
+      JSON.stringify({ pid: 1, host: 'another-machine', createdAt: '2026-12-07T11:00:00.000Z' }),
+    )
+    writeFileSync(
+      join(dir, RECOVER_FILE),
+      JSON.stringify({ pid: 2 ** 22 + 1, host: hostname(), createdAt: '2026-12-07T11:59:59.000Z' }),
+    )
+    const release = acquireLock(dir, { clock })
+    release()
+    assert.ok(!existsSync(join(dir, RECOVER_FILE)))
+  })
+
   it('release never removes a lock that someone else now holds', () => {
     const release = acquireLock(dir)
     writeFileSync(
@@ -423,6 +456,39 @@ describe('store: migrations', () => {
       () => runMigrations({ ...emptyState(), schemaVersion: 3 }, [addTitles], 2),
       (err) => err.code === 'CQ_SCHEMA_MIGRATION',
     )
+  })
+
+  it('makes the pre-migration backup durable before the migrated write commits', async () => {
+    await openStore({ dataDir: dir }).write(pushEvent(1))
+    const store = openStore({ dataDir: dir, migrations: [addTitles], schemaVersion: 2 })
+    const realOpen = fs.openSync
+    const realFsync = fs.fsyncSync
+    const realClose = fs.closeSync
+    const open = new Map()
+    const events = []
+    mock.method(fs, 'openSync', (path, flags, ...rest) => {
+      const fd = realOpen(path, flags, ...rest)
+      open.set(fd, String(path))
+      if (String(path).includes('journal-') && flags === 'a') events.push('journal append')
+      return fd
+    })
+    mock.method(fs, 'fsyncSync', (fd) => {
+      if ((open.get(fd) ?? '').includes('state.json.bak.1')) events.push('backup synced')
+      return realFsync(fd)
+    })
+    mock.method(fs, 'closeSync', (fd) => {
+      open.delete(fd)
+      return realClose(fd)
+    })
+    syncBuiltinESMExports()
+    try {
+      await store.write(pushEvent(2))
+    } finally {
+      mock.restoreAll()
+      syncBuiltinESMExports()
+    }
+    assert.deepEqual(events, ['backup synced', 'journal append'])
+    assert.ok(existsSync(join(dir, 'state.json.bak.1')))
   })
 
   it('backs up state.json before migrating it', async () => {

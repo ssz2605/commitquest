@@ -12,7 +12,11 @@
  *   assumed: acquiring fails with CQ_LOCKED.
  * - Stale locks are removed under a second lock (`.lock.recover`), after
  *   looking at the lock again, so a slow contender can't delete the lock a
- *   faster one just took.
+ *   faster one just took. The recovery lock records its owner like the main
+ *   lock and is judged the same way: on this machine it is stale only when its
+ *   process is gone, never by age, so a paused (but live) recoverer keeps it and
+ *   can't wake up to delete a lock a later writer took. Only an owner that can't
+ *   be checked (another machine, an unreadable record) falls back to age.
  * - Release removes the file only if it is still ours. `assertOwned()` lets the
  *   holder check, right before it writes, that it still owns the lock.
  */
@@ -94,7 +98,7 @@ function inspect(path, nowMs, staleMs) {
  * the recovery lock, so only one contender does this at a time.
  * @returns {boolean} false when another contender is already recovering
  */
-function removeStale(dir, path, seen, clock, staleMs) {
+function removeStale(dir, path, seen, clock, staleMs, pid) {
   const mutex = join(dir, RECOVER_FILE)
   let fd
   try {
@@ -102,11 +106,17 @@ function removeStale(dir, path, seen, clock, staleMs) {
   } catch (err) {
     if (!hasCode(err, 'EEXIST')) throw err
     try {
-      if (clock.now().getTime() - statSync(mutex).mtimeMs > RECOVER_STALE_MS) unlinkSync(mutex)
+      const holder = inspect(mutex, clock.now().getTime(), RECOVER_STALE_MS)
+      if (holder?.stale && readFileSync(mutex, 'utf8') === holder.raw) unlinkSync(mutex)
     } catch {
-      /* it just finished */
+      /* it just finished, or can't be judged: leave it */
     }
     return false
+  }
+  try {
+    writeAll(fd, JSON.stringify({ pid, host: hostname(), createdAt: clock.now().toISOString() }))
+  } catch {
+    /* an empty record is judged by its age, like a half-written main lock */
   }
   try {
     const again = inspect(path, clock.now().getTime(), staleMs)
@@ -151,7 +161,7 @@ export function acquireLock(
       const state = inspect(path, clock.now().getTime(), staleMs)
       if (!state) continue // removed between our open and read: try again
       if (state.stale && attempt < 2) {
-        removeStale(dir, path, state, clock, staleMs)
+        removeStale(dir, path, state, clock, staleMs, pid)
         continue
       }
       throw locked({ pid: state.info.pid ?? null, since: state.info.createdAt ?? null })

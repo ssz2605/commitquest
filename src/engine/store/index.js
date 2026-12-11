@@ -24,12 +24,12 @@
  * Before the append, the writer checks that it still owns the lock, so a
  * transaction that outlived its lock writes nothing.
  */
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { dirname, join, resolve, sep } from 'node:path'
 import { CommitQuestError } from '../../shared/errors.js'
 import { SETTABLE, STATE_SCHEMA_VERSION, emptyState, foldEntries } from './fold.js'
-import { syncDir } from './fsx.js'
+import { copyFileAtomic, syncDir } from './fsx.js'
 import { createJournal } from './journal.js'
 import { acquireLock } from './lock.js'
 import { MIGRATIONS } from './migrations/index.js'
@@ -182,7 +182,8 @@ export function openStore({
         }
       }
       if (applied.length && repair) {
-        copyFileSync(join(dataDir, candidate.file), join(dataDir, `${STATE_FILE}.bak.${applied[0]}`))
+        // The rollback copy must be durable before the migrated state is committed: staged, synced and renamed.
+        copyFileAtomic(join(dataDir, candidate.file), join(dataDir, `${STATE_FILE}.bak.${applied[0]}`))
       }
       recovery.migratedFrom = applied
       recovery.source = candidate.file === STATE_FILE ? 'snapshot' : 'backup'
