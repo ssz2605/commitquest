@@ -7,20 +7,20 @@
  * A file that cannot be read (as opposed to one that was read and is invalid)
  * stops the load: it may be perfectly good, so it is never treated as damaged.
  */
-import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { CommitQuestError } from '../../shared/errors.js';
-import { STATE_SCHEMA_VERSION } from './fold.js';
-import { copyFileAtomic, renameWithRetry, writeFileAtomic } from './fsx.js';
+import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { CommitQuestError } from '../../shared/errors.js'
+import { STATE_SCHEMA_VERSION } from './fold.js'
+import { copyFileAtomic, renameWithRetry, writeFileAtomic } from './fsx.js'
 
-export const STATE_FILE = 'state.json';
-export const BACKUP_FILE = 'state.json.bak';
+export const STATE_FILE = 'state.json'
+export const BACKUP_FILE = 'state.json.bak'
 
 /** @typedef {import('./fold.js').StoreState} StoreState */
 
 /** @param {unknown} v */
-const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /**
  * The fields the journal fold reads and writes. A snapshot that lacks them would
@@ -29,10 +29,10 @@ const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
  */
 export function replayProblem(s) {
   if (!isObject(s.inventory) || !Array.isArray(s.inventory.items) || !isObject(s.inventory.equipped))
-    return 'bad inventory';
-  if (!isObject(s.achievements) || !Array.isArray(s.achievements.unlocked)) return 'bad achievements';
-  if (!isObject(s.quests) || !Array.isArray(s.quests.claims)) return 'bad quests';
-  if (!Array.isArray(s.buffs)) return 'bad buffs';
+    return 'bad inventory'
+  if (!isObject(s.achievements) || !Array.isArray(s.achievements.unlocked)) return 'bad achievements'
+  if (!isObject(s.quests) || !Array.isArray(s.quests.claims)) return 'bad quests'
+  if (!Array.isArray(s.buffs)) return 'bad buffs'
   if (
     !isObject(s.battles) ||
     !Array.isArray(s.battles.recent) ||
@@ -40,24 +40,24 @@ export function replayProblem(s) {
     !Number.isInteger(s.battles.counters.won) ||
     !Number.isInteger(s.battles.counters.lost)
   )
-    return 'bad battles';
+    return 'bad battles'
   if (!isObject(s.counters) || !Number.isInteger(s.counters.activityEvents) || !Number.isInteger(s.counters.xpAwards))
-    return 'bad counters';
-  return null;
+    return 'bad counters'
+  return null
 }
 
 /** Minimal structural check until ADR-007's schema lands. @param {any} s */
 export function snapshotProblem(s) {
-  if (!isObject(s)) return 'not an object';
-  if (!Number.isInteger(s.schemaVersion) || s.schemaVersion < 1) return 'bad schemaVersion';
-  if (!isObject(s.meta) || !Number.isInteger(s.meta.lastSeq) || s.meta.lastSeq < 0) return 'bad meta.lastSeq';
-  if (s.derivedFingerprint !== `journal:${s.meta.lastSeq}`) return 'fingerprint does not match lastSeq';
-  if (!isObject(s.xp) || !Number.isInteger(s.xp.total)) return 'bad xp';
+  if (!isObject(s)) return 'not an object'
+  if (!Number.isInteger(s.schemaVersion) || s.schemaVersion < 1) return 'bad schemaVersion'
+  if (!isObject(s.meta) || !Number.isInteger(s.meta.lastSeq) || s.meta.lastSeq < 0) return 'bad meta.lastSeq'
+  if (s.derivedFingerprint !== `journal:${s.meta.lastSeq}`) return 'fingerprint does not match lastSeq'
+  if (!isObject(s.xp) || !Number.isInteger(s.xp.total)) return 'bad xp'
   for (const key of ['inventory', 'achievements', 'quests', 'battles', 'counters']) {
-    if (typeof s[key] !== 'object' || s[key] === null) return `missing ${key}`;
+    if (typeof s[key] !== 'object' || s[key] === null) return `missing ${key}`
   }
   // Older schemas are shaped by their migrations; the migrated state is checked again after they run.
-  return s.schemaVersion === STATE_SCHEMA_VERSION ? replayProblem(s) : null;
+  return s.schemaVersion === STATE_SCHEMA_VERSION ? replayProblem(s) : null
 }
 
 /**
@@ -68,13 +68,13 @@ export function snapshotProblem(s) {
  */
 function readText(path) {
   try {
-    return readFileSync(path, 'utf8');
+    return readFileSync(path, 'utf8')
   } catch (err) {
-    if (/** @type {NodeJS.ErrnoException} */ (err).code === 'ENOENT') return null;
+    if (/** @type {NodeJS.ErrnoException} */ (err).code === 'ENOENT') return null
     throw new CommitQuestError('CQ_UNKNOWN', `Could not read ${path}. Nothing was changed.`, {
       hint: 'Check the file permissions and the disk, then try again.',
       cause: err,
-    });
+    })
   }
 }
 
@@ -83,23 +83,23 @@ function readText(path) {
  * @returns {{ candidates: { file: string, state: StoreState }[], damaged: { file: string, problem: string }[] }}
  */
 export function readSnapshots(dir) {
-  const candidates = [];
-  const damaged = [];
+  const candidates = []
+  const damaged = []
   for (const file of [STATE_FILE, BACKUP_FILE]) {
-    const text = readText(join(dir, file));
-    if (text === null) continue;
-    let state;
+    const text = readText(join(dir, file))
+    if (text === null) continue
+    let state
     try {
-      state = JSON.parse(text);
+      state = JSON.parse(text)
     } catch {
-      damaged.push({ file, problem: 'not valid JSON' });
-      continue;
+      damaged.push({ file, problem: 'not valid JSON' })
+      continue
     }
-    const problem = snapshotProblem(state);
-    if (problem) damaged.push({ file, problem });
-    else candidates.push({ file, state });
+    const problem = snapshotProblem(state)
+    if (problem) damaged.push({ file, problem })
+    else candidates.push({ file, state })
   }
-  return { candidates, damaged };
+  return { candidates, damaged }
 }
 
 /**
@@ -110,18 +110,18 @@ export function readSnapshots(dir) {
  * @param {{ beforeRename?: () => void }} [options]
  */
 export function writeSnapshot(dir, state, options) {
-  const path = join(dir, STATE_FILE);
-  const current = readText(path);
+  const path = join(dir, STATE_FILE)
+  const current = readText(path)
   if (current !== null) {
-    let valid = false;
+    let valid = false
     try {
-      valid = !snapshotProblem(JSON.parse(current));
+      valid = !snapshotProblem(JSON.parse(current))
     } catch {
       /* a damaged current snapshot is not worth keeping as the backup */
     }
-    if (valid) copyFileAtomic(path, join(dir, BACKUP_FILE));
+    if (valid) copyFileAtomic(path, join(dir, BACKUP_FILE))
   }
-  writeFileAtomic(path, JSON.stringify(state, null, 2) + '\n', options);
+  writeFileAtomic(path, JSON.stringify(state, null, 2) + '\n', options)
 }
 
 /**
@@ -130,8 +130,8 @@ export function writeSnapshot(dir, state, options) {
  * @param {string} dir @param {string} file @param {Date} now
  */
 export function quarantine(dir, file, now) {
-  const stamp = now.toISOString().replace(/[:.]/g, '-');
-  const target = `${file}.corrupt-${stamp}-${randomBytes(3).toString('hex')}`;
-  renameWithRetry(join(dir, file), join(dir, target));
-  return target;
+  const stamp = now.toISOString().replace(/[:.]/g, '-')
+  const target = `${file}.corrupt-${stamp}-${randomBytes(3).toString('hex')}`
+  renameWithRetry(join(dir, file), join(dir, target))
+  return target
 }

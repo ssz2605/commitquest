@@ -11,7 +11,7 @@
  * award count or the replay cursor (`meta.lastSeq` and its fingerprint) is
  * rejected: moving the cursor would replay awards the snapshot already holds.
  */
-import { CommitQuestError } from '../../shared/errors.js';
+import { CommitQuestError } from '../../shared/errors.js'
 
 /** @typedef {{ from: number, to: number, migrate: (state: any) => any }} Migration */
 
@@ -20,7 +20,7 @@ const failed = (message, details) =>
   new CommitQuestError('CQ_SCHEMA_MIGRATION', message, {
     hint: 'Your data was not changed. Update CommitQuest or run `commitquest doctor`.',
     details,
-  });
+  })
 
 /**
  * @param {any} state
@@ -29,41 +29,41 @@ const failed = (message, details) =>
  * @returns {{ state: any, applied: number[] }}  `applied` lists each `from` version that ran
  */
 export function runMigrations(state, migrations, target) {
-  const from = state.schemaVersion;
+  const from = state.schemaVersion
   if (from > target)
-    throw failed(`Saved data is schema ${from}; this CommitQuest understands up to ${target}.`, { from, target });
+    throw failed(`Saved data is schema ${from}; this CommitQuest understands up to ${target}.`, { from, target })
   /** @type {number[]} */
-  const applied = [];
-  let current = structuredClone(state);
+  const applied = []
+  let current = structuredClone(state)
   while (current.schemaVersion < target) {
-    const version = current.schemaVersion;
-    const step = migrations.find((m) => m.from === version);
-    if (!step || step.to !== version + 1) throw failed(`No migration from schema ${version}.`, { from: version });
+    const version = current.schemaVersion
+    const step = migrations.find((m) => m.from === version)
+    if (!step || step.to !== version + 1) throw failed(`No migration from schema ${version}.`, { from: version })
     const before = {
       xp: current.xp?.total,
       awards: current.counters?.xpAwards,
       lastSeq: current.meta?.lastSeq,
       fingerprint: current.derivedFingerprint,
-    };
-    let next;
+    }
+    let next
     try {
-      next = step.migrate(structuredClone(current));
+      next = step.migrate(structuredClone(current))
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
+      const reason = err instanceof Error ? err.message : String(err)
       throw failed(`Migration ${version} → ${step.to} failed: ${reason}`, {
         from: version,
-      });
+      })
     }
     if (!next || next.schemaVersion !== step.to)
-      throw failed(`Migration ${version} → ${step.to} did not set schemaVersion.`, { from: version });
+      throw failed(`Migration ${version} → ${step.to} did not set schemaVersion.`, { from: version })
     if (next.xp?.total !== before.xp || next.counters?.xpAwards !== before.awards) {
-      throw failed(`Migration ${version} → ${step.to} changed awarded XP.`, { from: version });
+      throw failed(`Migration ${version} → ${step.to} changed awarded XP.`, { from: version })
     }
     if (next.meta?.lastSeq !== before.lastSeq || next.derivedFingerprint !== before.fingerprint) {
-      throw failed(`Migration ${version} → ${step.to} moved the journal cursor.`, { from: version });
+      throw failed(`Migration ${version} → ${step.to} moved the journal cursor.`, { from: version })
     }
-    applied.push(version);
-    current = next;
+    applied.push(version)
+    current = next
   }
-  return { state: current, applied };
+  return { state: current, applied }
 }

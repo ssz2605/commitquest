@@ -6,4 +6,4 @@
  *
  * @type {readonly import('../migrations.js').Migration[]}
  */
-export const MIGRATIONS = Object.freeze([]);
+export const MIGRATIONS = Object.freeze([])

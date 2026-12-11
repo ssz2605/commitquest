@@ -3,19 +3,10 @@
  * Small durable-file helpers for the store. Synchronous on purpose: the store
  * runs one short critical section at a time under the lock.
  */
-import {
-  closeSync,
-  copyFileSync,
-  existsSync,
-  fsyncSync,
-  openSync,
-  renameSync,
-  unlinkSync,
-  writeSync,
-} from 'node:fs';
-import { dirname } from 'node:path';
+import { closeSync, copyFileSync, existsSync, fsyncSync, openSync, renameSync, unlinkSync, writeSync } from 'node:fs'
+import { dirname } from 'node:path'
 
-const RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
 
 /**
  * Rename, retrying briefly on Windows sharing violations (antivirus, indexer).
@@ -24,11 +15,11 @@ const RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
 export function renameWithRetry(from, to) {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      renameSync(from, to);
-      return;
+      renameSync(from, to)
+      return
     } catch (err) {
-      if (attempt >= 5 || !RETRY_CODES.has(/** @type {NodeJS.ErrnoException} */ (err).code ?? '')) throw err;
-      const until = Date.now() + 20 * (attempt + 1);
+      if (attempt >= 5 || !RETRY_CODES.has(/** @type {NodeJS.ErrnoException} */ (err).code ?? '')) throw err
+      const until = Date.now() + 20 * (attempt + 1)
       while (Date.now() < until) {
         /* short busy wait; this path only runs on transient Windows locks */
       }
@@ -42,12 +33,12 @@ export function renameWithRetry(from, to) {
  * @param {number} fd @param {string|Uint8Array} data
  */
 export function writeAll(fd, data) {
-  const buffer = typeof data === 'string' ? Buffer.from(data, 'utf8') : data;
-  let offset = 0;
+  const buffer = typeof data === 'string' ? Buffer.from(data, 'utf8') : data
+  let offset = 0
   while (offset < buffer.length) {
-    const written = writeSync(fd, buffer, offset, buffer.length - offset);
-    if (!(written > 0)) throw new Error(`short write: ${offset} of ${buffer.length} bytes written`);
-    offset += written;
+    const written = writeSync(fd, buffer, offset, buffer.length - offset)
+    if (!(written > 0)) throw new Error(`short write: ${offset} of ${buffer.length} bytes written`)
+    offset += written
   }
 }
 
@@ -58,12 +49,12 @@ export function writeAll(fd, data) {
  * @param {string} dir
  */
 export function syncDir(dir) {
-  if (process.platform === 'win32') return;
-  const fd = openSync(dir, 'r');
+  if (process.platform === 'win32') return
+  const fd = openSync(dir, 'r')
   try {
-    fsyncSync(fd);
+    fsyncSync(fd)
   } finally {
-    closeSync(fd);
+    closeSync(fd)
   }
 }
 
@@ -74,26 +65,26 @@ export function syncDir(dir) {
  * @param {{ beforeRename?: () => void }} [options]  test seam: runs after the temp file is written
  */
 export function writeFileAtomic(file, data, { beforeRename } = {}) {
-  const temp = `${file}.tmp-${process.pid}`;
+  const temp = `${file}.tmp-${process.pid}`
   try {
-    const fd = openSync(temp, 'w');
+    const fd = openSync(temp, 'w')
     try {
-      writeAll(fd, data);
-      fsyncSync(fd);
+      writeAll(fd, data)
+      fsyncSync(fd)
     } finally {
-      closeSync(fd);
+      closeSync(fd)
     }
-    beforeRename?.();
-    renameWithRetry(temp, file);
+    beforeRename?.()
+    renameWithRetry(temp, file)
   } catch (err) {
     try {
-      unlinkSync(temp);
+      unlinkSync(temp)
     } catch {
       /* already gone */
     }
-    throw err;
+    throw err
   }
-  syncDir(dirname(file));
+  syncDir(dirname(file))
 }
 
 /**
@@ -102,15 +93,15 @@ export function writeFileAtomic(file, data, { beforeRename } = {}) {
  * @param {string} file @param {string} data
  */
 export function appendDurable(file, data) {
-  const created = !existsSync(file);
-  const fd = openSync(file, 'a');
+  const created = !existsSync(file)
+  const fd = openSync(file, 'a')
   try {
-    writeAll(fd, data);
-    fsyncSync(fd);
+    writeAll(fd, data)
+    fsyncSync(fd)
   } finally {
-    closeSync(fd);
+    closeSync(fd)
   }
-  if (created) syncDir(dirname(file));
+  if (created) syncDir(dirname(file))
 }
 
 /**
@@ -119,23 +110,23 @@ export function appendDurable(file, data) {
  * @param {string} from @param {string} to
  */
 export function copyFileAtomic(from, to) {
-  const temp = `${to}.tmp-${process.pid}`;
+  const temp = `${to}.tmp-${process.pid}`
   try {
-    copyFileSync(from, temp);
-    const fd = openSync(temp, 'r+');
+    copyFileSync(from, temp)
+    const fd = openSync(temp, 'r+')
     try {
-      fsyncSync(fd);
+      fsyncSync(fd)
     } finally {
-      closeSync(fd);
+      closeSync(fd)
     }
-    renameWithRetry(temp, to);
+    renameWithRetry(temp, to)
   } catch (err) {
     try {
-      unlinkSync(temp);
+      unlinkSync(temp)
     } catch {
       /* nothing was staged */
     }
-    throw err;
+    throw err
   }
-  syncDir(dirname(to));
+  syncDir(dirname(to))
 }
