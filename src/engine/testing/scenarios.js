@@ -8,7 +8,7 @@
  * engine (#32, #34); only the level curve follows the canonical formula so the
  * UI renders believable progress bars.
  */
-import { SLOTS } from '../../shared/event-kinds.js';
+import { SLOTS } from '../../shared/event-kinds.js'
 
 /** @typedef {import('../../shared/contracts.js').ItemDTO} ItemDTO */
 /** @typedef {import('../../shared/contracts.js').BattleDTO} BattleDTO */
@@ -16,70 +16,70 @@ import { SLOTS } from '../../shared/event-kinds.js';
 /** @typedef {import('../../shared/event-kinds.js').Slot} Slot */
 /** @typedef {import('../../shared/event-kinds.js').StatKey} StatKey */
 
-export const SCENARIOS = Object.freeze(['new', 'mid-game', 'end-game', 'corrupt']);
-export const DEFAULT_NOW = '2026-12-07T12:00:00.000Z';
-export const MAX_LEVEL = 99;
-export const USERNAME = 'octo-dev';
+export const SCENARIOS = Object.freeze(['new', 'mid-game', 'end-game', 'corrupt'])
+export const DEFAULT_NOW = '2026-12-07T12:00:00.000Z'
+export const MAX_LEVEL = 99
+export const USERNAME = 'octo-dev'
 
 /** Total XP needed to reach `level`: round(100 * (level - 1)^1.5). */
 export function xpForLevel(level) {
-  return Math.round(100 * Math.pow(Math.max(1, level) - 1, 1.5));
+  return Math.round(100 * Math.pow(Math.max(1, level) - 1, 1.5))
 }
 
 /** Highest level whose threshold is <= `totalXp`, capped at 99. */
 export function levelForXp(totalXp) {
-  let level = 1;
-  while (level < MAX_LEVEL && xpForLevel(level + 1) <= totalXp) level += 1;
-  return level;
+  let level = 1
+  while (level < MAX_LEVEL && xpForLevel(level + 1) <= totalXp) level += 1
+  return level
 }
 
 /** The `CharacterDTO.xp` block for a total. */
 export function xpProgress(totalXp) {
-  const level = levelForXp(totalXp);
-  const currentLevelXp = xpForLevel(level);
-  const nextLevelXp = level >= MAX_LEVEL ? currentLevelXp : xpForLevel(level + 1);
-  const span = nextLevelXp - currentLevelXp;
-  const intoLevel = totalXp - currentLevelXp;
-  const percent = span === 0 ? 100 : Math.min(100, Math.floor((intoLevel / span) * 100));
-  return { level, xp: { total: totalXp, currentLevelXp, nextLevelXp, intoLevel, span, percent } };
+  const level = levelForXp(totalXp)
+  const currentLevelXp = xpForLevel(level)
+  const nextLevelXp = level >= MAX_LEVEL ? currentLevelXp : xpForLevel(level + 1)
+  const span = nextLevelXp - currentLevelXp
+  const intoLevel = totalXp - currentLevelXp
+  const percent = span === 0 ? 100 : Math.min(100, Math.floor((intoLevel / span) * 100))
+  return { level, xp: { total: totalXp, currentLevelXp, nextLevelXp, intoLevel, span, percent } }
 }
 
-const DAY_MS = 86_400_000;
+const DAY_MS = 86_400_000
 
 /** @param {Date} date */
 export function isoDate(date) {
-  return date.toISOString().slice(0, 10);
+  return date.toISOString().slice(0, 10)
 }
 
 /** @param {Date} date @param {number} days */
 export function addDays(date, days) {
-  return new Date(date.getTime() + days * DAY_MS);
+  return new Date(date.getTime() + days * DAY_MS)
 }
 
 /** ISO-8601 week key such as `2026-W50` (UTC, Monday-based). @param {Date} date */
 export function isoWeekKey(date) {
-  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-  const weekday = d.getUTCDay() || 7;
-  d.setUTCDate(d.getUTCDate() + 4 - weekday);
-  const yearStart = Date.UTC(d.getUTCFullYear(), 0, 1);
-  const week = Math.ceil(((d.getTime() - yearStart) / DAY_MS + 1) / 7);
-  return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()))
+  const weekday = d.getUTCDay() || 7
+  d.setUTCDate(d.getUTCDate() + 4 - weekday)
+  const yearStart = Date.UTC(d.getUTCFullYear(), 0, 1)
+  const week = Math.ceil(((d.getTime() - yearStart) / DAY_MS + 1) / 7)
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`
 }
 
 /** Start of the next UTC day. @param {Date} date */
 export function endOfDay(date) {
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1));
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1))
 }
 
 /** Start of the next ISO week (UTC Monday). @param {Date} date */
 export function endOfWeek(date) {
-  const weekday = date.getUTCDay() || 7;
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 8 - weekday));
+  const weekday = date.getUTCDay() || 7
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 8 - weekday))
 }
 
 /** @param {string} id @param {string} name @param {ItemDTO['rarity']} rarity @param {Slot} slot @param {Partial<Record<StatKey, number>>} statBonus @param {string} description */
 function item(id, name, rarity, slot, statBonus, description, unique = false) {
-  return { id, name, description, rarity, slot, statBonus, effects: [], flavor: null, unique };
+  return { id, name, description, rarity, slot, statBonus, effects: [], flavor: null, unique }
 }
 
 /** Item names come from data/items; slots and bonuses are fake-engine values. @type {Readonly<Record<string, ItemDTO>>} */
@@ -165,7 +165,7 @@ export const ITEMS = Object.freeze({
     { str: 1, dex: 1 },
     'Never goes cold.',
   ),
-});
+})
 
 const ACHIEVEMENTS = [
   ['first-blood', 'First Blood', 'You pushed your very first commit.', 1, 50],
@@ -178,7 +178,7 @@ const ACHIEVEMENTS = [
   ['five-pull-requests', 'Five Pull Requests', 'Five merged pull requests.', 5, 120],
   ['twenty-reviews', 'Helpful Colleague', 'Twenty reviews shared your attention with other projects.', 20, 150],
   ['streak-master', 'Streak Master', 'Maintained a 30-day commit streak.', 30, 250],
-];
+]
 
 const QUESTS = [
   ['branch-warmup', 'Branch Warmup', 'Make your first commit of the day.', 'daily', 'commits', 1, 20],
@@ -212,7 +212,7 @@ const QUESTS = [
     1,
     40,
   ],
-];
+]
 
 const MONSTERS = [
   ['null-pointer-phantom', 'Null Pointer Phantom', 'easy', 60, 8],
@@ -220,9 +220,9 @@ const MONSTERS = [
   ['merge-conflict-dragon', 'Merge Conflict Dragon', 'hard', 110, 15],
   ['ci-golem', 'CI Golem', 'hard', 120, 18],
   ['release-hydra', 'Release Hydra', 'boss', 160, 22],
-];
+]
 
-const REPOS = ['octo-dev/commitquest', 'octo-dev/dotfiles', 'acme/payments-api', 'acme/web'];
+const REPOS = ['octo-dev/commitquest', 'octo-dev/dotfiles', 'acme/payments-api', 'acme/web']
 const KINDS = [
   ['commit', 'Fix flaky timeout in sync test', 10],
   ['pr_merged', 'Add retry to webhook client', 50],
@@ -230,18 +230,18 @@ const KINDS = [
   ['commit', 'Refactor status bar layout', 10],
   ['issue_closed', 'Crash when HOME is unset', 10],
   ['pr_opened', 'Draft: dark theme tokens', 15],
-];
+]
 
 /** mulberry32: small seeded PRNG so battles replay identically. @param {number} seed */
 function prng(seed) {
-  let a = seed >>> 0;
+  let a = seed >>> 0
   return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
 }
 
 /**
@@ -251,25 +251,25 @@ function prng(seed) {
  * @returns {BattleDTO}
  */
 export function buildBattle(n, occurredAt, stats) {
-  const [monsterId, monsterName, tier, maxHp, monsterAttack] = MONSTERS[n % MONSTERS.length];
-  const seed = 1000 + n * 7919;
-  const rand = prng(seed);
+  const [monsterId, monsterName, tier, maxHp, monsterAttack] = MONSTERS[n % MONSTERS.length]
+  const seed = 1000 + n * 7919
+  const rand = prng(seed)
   const player = {
     maxHp: 80 + stats.con * 4,
     attack: 8 + stats.str,
     defense: 2 + Math.floor(stats.con / 2),
     critChance: 0.1,
-  };
-  const rounds = [];
-  let playerHp = player.maxHp;
-  let monsterHp = /** @type {number} */ (maxHp);
+  }
+  const rounds = []
+  let playerHp = player.maxHp
+  let monsterHp = /** @type {number} */ (maxHp)
   for (let r = 1; r <= 30 && playerHp > 0 && monsterHp > 0; r += 1) {
-    const playerTurn = r % 2 === 1;
-    const crit = rand() < player.critChance;
-    const base = playerTurn ? player.attack : Math.max(1, /** @type {number} */ (monsterAttack) - player.defense);
-    const damage = Math.round((base + Math.floor(rand() * 4)) * (crit ? 2 : 1));
-    if (playerTurn) monsterHp = Math.max(0, monsterHp - damage);
-    else playerHp = Math.max(0, playerHp - damage);
+    const playerTurn = r % 2 === 1
+    const crit = rand() < player.critChance
+    const base = playerTurn ? player.attack : Math.max(1, /** @type {number} */ (monsterAttack) - player.defense)
+    const damage = Math.round((base + Math.floor(rand() * 4)) * (crit ? 2 : 1))
+    if (playerTurn) monsterHp = Math.max(0, monsterHp - damage)
+    else playerHp = Math.max(0, playerHp - damage)
     rounds.push({
       n: r,
       attacker: /** @type {'player'|'monster'} */ (playerTurn ? 'player' : 'monster'),
@@ -278,14 +278,14 @@ export function buildBattle(n, occurredAt, stats) {
       playerHp,
       monsterHp,
       text: `${playerTurn ? 'You hit' : `${monsterName} hits`} for ${damage}${crit ? ' (critical!)' : ''}.`,
-    });
+    })
   }
-  const outcome = monsterHp === 0 ? 'win' : 'loss';
-  const linesAdded = 40 + ((n * 37) % 400);
-  const linesRemoved = 10 + ((n * 13) % 120);
-  const filesChanged = 2 + (n % 9);
-  const score = Math.min(100, Math.round(linesAdded / 6 + filesChanged * 2));
-  const drop = outcome === 'win' && n % 3 === 0 ? Object.keys(ITEMS)[n % Object.keys(ITEMS).length] : null;
+  const outcome = monsterHp === 0 ? 'win' : 'loss'
+  const linesAdded = 40 + ((n * 37) % 400)
+  const linesRemoved = 10 + ((n * 13) % 120)
+  const filesChanged = 2 + (n % 9)
+  const score = Math.min(100, Math.round(linesAdded / 6 + filesChanged * 2))
+  const drop = outcome === 'win' && n % 3 === 0 ? Object.keys(ITEMS)[n % Object.keys(ITEMS).length] : null
   return {
     id: `battle-${String(n + 1).padStart(4, '0')}`,
     occurredAt: occurredAt.toISOString(),
@@ -316,7 +316,7 @@ export function buildBattle(n, occurredAt, stats) {
     rewards: { xp: outcome === 'win' ? 10 : 0, itemId: drop, achievementIds: [] },
     seed,
     rulesVersion: 1,
-  };
+  }
 }
 
 /**
@@ -326,8 +326,8 @@ export function buildBattle(n, occurredAt, stats) {
  */
 function buildActivity(now, count, offset = 0, stepHours = 5) {
   return Array.from({ length: count }, (_, i) => {
-    const [kind, title, xp] = KINDS[(i + offset) % KINDS.length];
-    const occurred = new Date(now.getTime() - (i + 1) * stepHours * 3_600_000);
+    const [kind, title, xp] = KINDS[(i + offset) % KINDS.length]
+    const occurred = new Date(now.getTime() - (i + 1) * stepHours * 3_600_000)
     return {
       id: `act-${String(i + offset + 1).padStart(4, '0')}`,
       kind: /** @type {string} */ (kind),
@@ -337,8 +337,8 @@ function buildActivity(now, count, offset = 0, stepHours = 5) {
       localDate: isoDate(occurred),
       xpAwarded: /** @type {number} */ (xp),
       coverage: /** @type {'event'} */ ('event'),
-    };
-  });
+    }
+  })
 }
 
 /** @returns {ConfigDTO} */
@@ -358,7 +358,7 @@ export function defaultConfig() {
       maxStreakMultiplier: 2,
     },
     display: { color: 'auto', unicode: 'auto', animation: true, width: 'auto' },
-  };
+  }
 }
 
 /**
@@ -367,9 +367,9 @@ export function defaultConfig() {
  */
 function buildQuests(now, plan) {
   return QUESTS.map(([rawId, title, description, type, metric, target, xp]) => {
-    const id = /** @type {string} */ (rawId);
-    const done = plan.claimed.includes(id) || plan.completed.includes(id);
-    const current = done ? /** @type {number} */ (target) : 0;
+    const id = /** @type {string} */ (rawId)
+    const done = plan.claimed.includes(id) || plan.completed.includes(id)
+    const current = done ? /** @type {number} */ (target) : 0
     return {
       id,
       title: /** @type {string} */ (title),
@@ -384,14 +384,14 @@ function buildQuests(now, plan) {
       expiresAt: (type === 'daily' ? endOfDay(now) : endOfWeek(now)).toISOString(),
       locked: plan.locked.includes(id),
       claimedAt: plan.claimed.includes(id) ? new Date(now.getTime() - 2 * 3_600_000).toISOString() : null,
-    };
-  });
+    }
+  })
 }
 
 /** @param {Date} now @param {number} unlockedCount */
 function buildAchievements(now, unlockedCount) {
   return ACHIEVEMENTS.map(([id, name, description, target, xp], i) => {
-    const unlocked = i < unlockedCount;
+    const unlocked = i < unlockedCount
     return {
       id: /** @type {string} */ (id),
       name: /** @type {string} */ (name),
@@ -404,8 +404,8 @@ function buildAchievements(now, unlockedCount) {
         target: /** @type {number} */ (target),
       },
       reward: { xp: /** @type {number} */ (xp), itemId: null },
-    };
-  });
+    }
+  })
 }
 
 /** @param {Date} now @param {string[]} ids @param {Partial<Record<Slot, string>>} equipped */
@@ -418,7 +418,7 @@ function buildInventory(now, ids, equipped) {
       source: i % 2 ? 'battle' : 'quest',
     })),
     equipped: Object.fromEntries(SLOTS.map((slot) => [slot, equipped[slot] ?? null])),
-  };
+  }
 }
 
 /** @param {Date} now @param {number} days @param {number} multiplier */
@@ -430,7 +430,7 @@ function streak(now, days, multiplier) {
     lastActiveDate: days ? isoDate(now) : null,
     timezone: 'UTC',
     activeToday: days > 0,
-  };
+  }
 }
 
 /**
@@ -459,12 +459,12 @@ export function freshCharacterState(now, opts) {
     pending: buildActivity(now, 2, 10, 0.5), // events from the last 1.5 hours, waiting for a sync
     coverage: coverage(now, { backfillDays: opts.backfillDays, includePrivate: opts.includePrivate }),
     lastSyncAt: now.toISOString(),
-  };
+  }
 }
 
 /** @param {Date} now @param {{ demo?: boolean, backfillDays: number, includePrivate: boolean, synced?: boolean }} opts */
 export function coverage(now, opts) {
-  const synced = opts.synced ?? true;
+  const synced = opts.synced ?? true
   return {
     mode: /** @type {'event'|'aggregate'} */ ('event'),
     eventWindowDays: 90,
@@ -475,12 +475,12 @@ export function coverage(now, opts) {
     lastFullSyncAt: synced && !opts.demo ? now.toISOString() : null,
     labels: { events: /** @type {'event'} */ ('event'), backfill: /** @type {'aggregate'} */ ('aggregate') },
     ...(opts.demo ? { demo: true } : {}),
-  };
+  }
 }
 
 /** @param {Date} now */
 function midGame(now) {
-  const stats = { str: 14, int: 18, dex: 12, con: 11 };
+  const stats = { str: 14, int: 18, dex: 12, con: 11 }
   return {
     character: {
       username: USERNAME,
@@ -527,13 +527,13 @@ function midGame(now) {
     // The last sync was a full one, so both timestamps are the same moment.
     coverage: coverage(new Date(now.getTime() - 3 * 3_600_000), { backfillDays: 90, includePrivate: false }),
     lastSyncAt: new Date(now.getTime() - 3 * 3_600_000).toISOString(),
-  };
+  }
 }
 
 /** @param {Date} now */
 function endGame(now) {
-  const stats = { str: 85, int: 92, dex: 78, con: 80 };
-  const ids = Object.keys(ITEMS);
+  const stats = { str: 85, int: 92, dex: 78, con: 80 }
+  const ids = Object.keys(ITEMS)
   return {
     character: {
       username: USERNAME,
@@ -559,7 +559,7 @@ function endGame(now) {
     pending: [],
     coverage: coverage(new Date(now.getTime() - 10 * 60_000), { backfillDays: 365, includePrivate: true }),
     lastSyncAt: new Date(now.getTime() - 10 * 60_000).toISOString(),
-  };
+  }
 }
 
 /**
@@ -568,11 +568,11 @@ function endGame(now) {
  * @param {Date} now
  */
 export function demoState(now) {
-  const state = midGame(now);
-  state.character.username = 'demo-hero';
-  state.pending = [];
-  state.coverage = coverage(now, { demo: true, backfillDays: 0, includePrivate: false });
-  return state;
+  const state = midGame(now)
+  state.character.username = 'demo-hero'
+  state.pending = []
+  state.coverage = coverage(now, { demo: true, backfillDays: 0, includePrivate: false })
+  return state
 }
 
 /**
@@ -580,7 +580,7 @@ export function demoState(now) {
  * @param {string} scenario @param {Date} now
  */
 export function scenarioState(scenario, now) {
-  if (scenario === 'new') return null;
-  if (scenario === 'end-game') return endGame(now);
-  return midGame(now); // 'mid-game', and the data behind 'corrupt'
+  if (scenario === 'new') return null
+  if (scenario === 'end-game') return endGame(now)
+  return midGame(now) // 'mid-game', and the data behind 'corrupt'
 }

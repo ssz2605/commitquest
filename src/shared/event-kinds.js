@@ -12,25 +12,25 @@
 /** @typedef {'str'|'int'|'dex'|'con'} StatKey */
 
 /** @type {readonly Slot[]} */
-export const SLOTS = Object.freeze(['weapon', 'offhand', 'head', 'body', 'trinket']);
+export const SLOTS = Object.freeze(['weapon', 'offhand', 'head', 'body', 'trinket'])
 
 /** @type {readonly Rarity[]} */
-export const RARITIES = Object.freeze(['common', 'uncommon', 'rare', 'epic', 'legendary']);
+export const RARITIES = Object.freeze(['common', 'uncommon', 'rare', 'epic', 'legendary'])
 
 /** @type {readonly StatKey[]} */
-export const STAT_KEYS = Object.freeze(['str', 'int', 'dex', 'con']);
+export const STAT_KEYS = Object.freeze(['str', 'int', 'dex', 'con'])
 
 /** `StatusInput.period`. */
-export const STATUS_PERIODS = Object.freeze(['week', 'month', 'season', 'all']);
+export const STATUS_PERIODS = Object.freeze(['week', 'month', 'season', 'all'])
 
 /**
  * `QuestDTO.status`.
  * @type {readonly QuestStatus[]}
  */
-export const QUEST_STATUSES = Object.freeze(['active', 'completed', 'claimed', 'locked']);
+export const QUEST_STATUSES = Object.freeze(['active', 'completed', 'claimed', 'locked'])
 
 /** `BattleDTO.outcome`. */
-export const BATTLE_OUTCOMES = Object.freeze(['win', 'loss']);
+export const BATTLE_OUTCOMES = Object.freeze(['win', 'loss'])
 
 /** @typedef {'active'|'completed'|'claimed'|'locked'} QuestStatus */
 /** @typedef {'env'|'keychain'|'gh'|'none'} AuthMethod */
@@ -40,11 +40,11 @@ export const BATTLE_OUTCOMES = Object.freeze(['win', 'loss']);
  * `AuthStatusDTO.method`: how the current token was found.
  * @type {readonly AuthMethod[]}
  */
-export const AUTH_METHODS = Object.freeze(['env', 'keychain', 'gh', 'none']);
+export const AUTH_METHODS = Object.freeze(['env', 'keychain', 'gh', 'none'])
 /**
  * `InitInput.method`: how the caller wants to sign in.
  * @type {readonly InitMethod[]}
  */
-export const INIT_METHODS = Object.freeze(['env', 'keychain', 'gh', 'prompt']);
+export const INIT_METHODS = Object.freeze(['env', 'keychain', 'gh', 'prompt'])
 /** `SyncInput.mode`. */
-export const SYNC_MODES = Object.freeze(['incremental', 'backfill', 'full']);
+export const SYNC_MODES = Object.freeze(['incremental', 'backfill', 'full'])

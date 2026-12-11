@@ -18,28 +18,28 @@ import {
   SLOTS,
   STAT_KEYS,
   STATUS_PERIODS,
-} from '../../shared/event-kinds.js';
-import { EXIT_CODES } from '../../shared/errors.js';
+} from '../../shared/event-kinds.js'
+import { EXIT_CODES } from '../../shared/errors.js'
 
-const NULLABLE = Symbol('nullable');
-const ONE_OF = Symbol('oneOf');
-const ARRAY = Symbol('array');
-const RECORD = Symbol('record');
-const ANY_OF = Symbol('anyOf');
+const NULLABLE = Symbol('nullable')
+const ONE_OF = Symbol('oneOf')
+const ARRAY = Symbol('array')
+const RECORD = Symbol('record')
+const ANY_OF = Symbol('anyOf')
 
 /** @param {any} spec */
-export const nullable = (spec) => ({ [NULLABLE]: spec });
+export const nullable = (spec) => ({ [NULLABLE]: spec })
 /** @param {...unknown} values */
-export const oneOf = (...values) => ({ [ONE_OF]: values });
+export const oneOf = (...values) => ({ [ONE_OF]: values })
 /** @param {any} spec */
-export const arrayOf = (spec) => ({ [ARRAY]: spec });
+export const arrayOf = (spec) => ({ [ARRAY]: spec })
 /** @param {any} spec @param {readonly string[]} [keys] */
-export const record = (spec, keys) => ({ [RECORD]: { spec, keys } });
+export const record = (spec, keys) => ({ [RECORD]: { spec, keys } })
 /** A value that fits at least one of the shapes. @param {...any} specs */
-export const anyOf = (...specs) => ({ [ANY_OF]: specs });
+export const anyOf = (...specs) => ({ [ANY_OF]: specs })
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/
+const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
 
 /**
  * @param {unknown} value @param {any} spec @param {string} [path]
@@ -48,73 +48,73 @@ const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2
 export function checkShape(value, spec, path = '$') {
   const bad = (/** @type {string} */ want) => [
     `${path}: expected ${want}, got ${value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value}`,
-  ];
+  ]
   if (typeof spec === 'string') {
     switch (spec) {
       case 'any':
-        return value === undefined ? bad('a value') : [];
+        return value === undefined ? bad('a value') : []
       case 'object':
-        return typeof value === 'object' && value !== null && !Array.isArray(value) ? [] : bad('object');
+        return typeof value === 'object' && value !== null && !Array.isArray(value) ? [] : bad('object')
       case 'string':
-        return typeof value === 'string' ? [] : bad('string');
+        return typeof value === 'string' ? [] : bad('string')
       case 'number':
-        return typeof value === 'number' && Number.isFinite(value) ? [] : bad('finite number');
+        return typeof value === 'number' && Number.isFinite(value) ? [] : bad('finite number')
       case 'integer':
-        return Number.isInteger(value) ? [] : bad('integer');
+        return Number.isInteger(value) ? [] : bad('integer')
       case 'boolean':
-        return typeof value === 'boolean' ? [] : bad('boolean');
+        return typeof value === 'boolean' ? [] : bad('boolean')
       case 'date':
-        return typeof value === 'string' && DATE.test(value) ? [] : bad('YYYY-MM-DD date');
+        return typeof value === 'string' && DATE.test(value) ? [] : bad('YYYY-MM-DD date')
       case 'date-time':
         return typeof value === 'string' && DATE_TIME.test(value) && !Number.isNaN(Date.parse(value))
           ? []
-          : bad('ISO date-time');
+          : bad('ISO date-time')
       default:
-        throw new TypeError(`Unknown shape ${spec}`);
+        throw new TypeError(`Unknown shape ${spec}`)
     }
   }
-  if (spec[NULLABLE] !== undefined) return value === null ? [] : checkShape(value, spec[NULLABLE], path);
+  if (spec[NULLABLE] !== undefined) return value === null ? [] : checkShape(value, spec[NULLABLE], path)
   if (spec[ANY_OF]) {
-    const fits = spec[ANY_OF].some((/** @type {any} */ inner) => checkShape(value, inner, path).length === 0);
-    return fits ? [] : bad('a value of the declared types');
+    const fits = spec[ANY_OF].some((/** @type {any} */ inner) => checkShape(value, inner, path).length === 0)
+    return fits ? [] : bad('a value of the declared types')
   }
-  if (spec[ONE_OF]) return spec[ONE_OF].includes(value) ? [] : bad(`one of ${JSON.stringify(spec[ONE_OF])}`);
+  if (spec[ONE_OF]) return spec[ONE_OF].includes(value) ? [] : bad(`one of ${JSON.stringify(spec[ONE_OF])}`)
   if (spec[ARRAY]) {
-    if (!Array.isArray(value)) return bad('array');
-    return value.flatMap((v, i) => checkShape(v, spec[ARRAY], `${path}[${i}]`));
+    if (!Array.isArray(value)) return bad('array')
+    return value.flatMap((v, i) => checkShape(v, spec[ARRAY], `${path}[${i}]`))
   }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return bad('object');
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return bad('object')
   if (spec[RECORD]) {
-    const { spec: inner, keys } = spec[RECORD];
-    const entries = Object.entries(value);
+    const { spec: inner, keys } = spec[RECORD]
+    const entries = Object.entries(value)
     const problems = entries.flatMap(([k, v]) => [
       ...(keys && !keys.includes(k) ? [`${path}.${k}: unexpected key`] : []),
       ...checkShape(v, inner, `${path}.${k}`),
-    ]);
-    return problems;
+    ])
+    return problems
   }
-  const problems = [];
-  const allowed = new Set();
+  const problems = []
+  const allowed = new Set()
   for (const [rawKey, inner] of Object.entries(spec)) {
-    const optional = rawKey.endsWith('?');
-    const key = optional ? rawKey.slice(0, -1) : rawKey;
-    allowed.add(key);
-    const v = /** @type {Record<string, unknown>} */ (value)[key];
+    const optional = rawKey.endsWith('?')
+    const key = optional ? rawKey.slice(0, -1) : rawKey
+    allowed.add(key)
+    const v = /** @type {Record<string, unknown>} */ (value)[key]
     if (v === undefined) {
-      if (!optional) problems.push(`${path}.${key}: missing`);
-      continue;
+      if (!optional) problems.push(`${path}.${key}: missing`)
+      continue
     }
-    problems.push(...checkShape(v, inner, `${path}.${key}`));
+    problems.push(...checkShape(v, inner, `${path}.${key}`))
   }
-  for (const key of Object.keys(value)) if (!allowed.has(key)) problems.push(`${path}.${key}: unexpected key`);
-  return problems;
+  for (const key of Object.keys(value)) if (!allowed.has(key)) problems.push(`${path}.${key}: unexpected key`)
+  return problems
 }
 
-const slot = oneOf(...SLOTS);
-const rarity = oneOf(...RARITIES);
-const statKey = oneOf(...STAT_KEYS);
-const authMethod = oneOf(...AUTH_METHODS);
-const progress = { current: 'integer', target: 'integer' };
+const slot = oneOf(...SLOTS)
+const rarity = oneOf(...RARITIES)
+const statKey = oneOf(...STAT_KEYS)
+const authMethod = oneOf(...AUTH_METHODS)
+const progress = { current: 'integer', target: 'integer' }
 
 const CoverageDTO = {
   mode: oneOf('event', 'aggregate'),
@@ -126,7 +126,7 @@ const CoverageDTO = {
   lastFullSyncAt: nullable('date-time'),
   labels: { events: oneOf('event'), backfill: oneOf('aggregate') },
   'demo?': 'boolean', // set by `init({ demo: true })`
-};
+}
 
 const BuffDTO = {
   id: 'string',
@@ -137,7 +137,7 @@ const BuffDTO = {
   expiresAt: nullable('date-time'),
   effects: arrayOf({ type: 'string', 'stat?': nullable(statKey), 'value?': 'number' }),
   labelOnly: 'boolean',
-};
+}
 
 const AchievementDTO = {
   id: 'string',
@@ -148,7 +148,7 @@ const AchievementDTO = {
   unlockedAt: nullable('date-time'),
   progress,
   reward: { xp: 'integer', itemId: nullable('string') },
-};
+}
 
 const BattleSummaryDTO = {
   id: 'string',
@@ -160,7 +160,7 @@ const BattleSummaryDTO = {
   repository: 'string',
   xpEarned: 'integer',
   itemId: nullable('string'),
-};
+}
 
 const StreakDTO = {
   currentDays: 'integer',
@@ -170,9 +170,9 @@ const StreakDTO = {
   timezone: 'string',
   activeToday: 'boolean',
   label: 'string',
-};
+}
 
-const statValue = { base: 'number', bonus: 'number', effective: 'number' };
+const statValue = { base: 'number', bonus: 'number', effective: 'number' }
 
 const CharacterDTO = {
   username: 'string',
@@ -196,7 +196,7 @@ const CharacterDTO = {
   season: { id: 'string', start: 'date', end: 'date' },
   coverage: CoverageDTO,
   updatedAt: 'date-time',
-};
+}
 
 const QuestDTO = {
   id: 'string',
@@ -211,7 +211,7 @@ const QuestDTO = {
   expiresAt: nullable('date-time'),
   claimable: 'boolean',
   claimedAt: nullable('date-time'),
-};
+}
 
 const ActivitySummaryDTO = {
   id: 'string',
@@ -222,7 +222,7 @@ const ActivitySummaryDTO = {
   localDate: 'date',
   xpAwarded: 'integer',
   coverage: oneOf('event', 'aggregate'),
-};
+}
 
 const ItemDTO = {
   id: 'string',
@@ -234,9 +234,9 @@ const ItemDTO = {
   effects: arrayOf('object'),
   flavor: nullable('string'),
   unique: 'boolean',
-};
+}
 
-const RateLimitDTO = { limit: 'integer', remaining: 'integer', resetAt: nullable('date-time'), resource: 'string' };
+const RateLimitDTO = { limit: 'integer', remaining: 'integer', resetAt: nullable('date-time'), resource: 'string' }
 
 const SyncResult = {
   runId: 'string',
@@ -253,7 +253,7 @@ const SyncResult = {
   questsCompleted: arrayOf(QuestDTO),
   character: CharacterDTO,
   coverage: CoverageDTO,
-};
+}
 
 const statusTotals = {
   commits: 'integer',
@@ -267,7 +267,7 @@ const statusTotals = {
   battlesWon: 'integer',
   battlesLost: 'integer',
   questsCompleted: 'integer',
-};
+}
 
 /** Shapes keyed by the typedef name in src/shared/contracts.js. */
 export const SHAPES = Object.freeze({
@@ -427,4 +427,4 @@ export const SHAPES = Object.freeze({
     'details?': 'object',
     exitCode: 'integer',
   },
-});
+})

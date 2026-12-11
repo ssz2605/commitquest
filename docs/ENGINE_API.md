@@ -9,8 +9,10 @@ The contract between the CLI and the engine (#36). Types live in `src/shared/con
 - **A call that throws before its commit point changes no state.** The commit point is the durable journal
   append. If a call fails after it (for example, writing the snapshot fails), the appended facts stay and the
   next run replays them from the journal (PRD section 7.6). Ids are stable, so a retry never records them twice.
-- Caller code that runs inside a call (`onProgress`) cannot write: a write from it is refused with `CQ_LOCKED`.
-  An error it throws reaches the caller as a `CommitQuestError` (`CQ_UNKNOWN` unless it already is one).
+- Caller code that runs inside a call (`onProgress`) cannot write: a write started from it is refused with
+  `CQ_LOCKED`. An error it throws reaches the caller as a `CommitQuestError` (`CQ_UNKNOWN` unless it already is
+  one). `onProgress` is synchronous: to cancel, throw from it (or abort the signal, in the real engine). A
+  promise it returns is never awaited and its rejection is ignored, so an async handler cannot cancel a call.
 - Bad input is `CQ_USAGE`. Flags (`overwrite`, `demo`, `force`, `includePrivate`, `dryRun`, `includeLocked`, `unlocked`) must be real booleans; `"false"` is rejected, not treated as true.
 - Mutating methods take the store lock and throw `CQ_LOCKED` if another process holds it. Reads take no lock.
 - `createEngine` is synchronous and does no I/O. Until the real engine lands, every method of the stub rejects with `CQ_UNKNOWN`.

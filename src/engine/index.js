@@ -11,9 +11,9 @@
  * reads only `env`, `clock` and `paths`; the other options are accepted for the real
  * engine and ignored for now.
  */
-import { ENGINE_API_VERSION, ENGINE_AUTH_METHODS, ENGINE_METHODS } from '../shared/contracts.js';
-import { CommitQuestError } from '../shared/errors.js';
-import { createFakeEngine } from './testing/fake-engine.js';
+import { ENGINE_API_VERSION, ENGINE_AUTH_METHODS, ENGINE_METHODS } from '../shared/contracts.js'
+import { CommitQuestError } from '../shared/errors.js'
+import { createFakeEngine } from './testing/fake-engine.js'
 
 /** @typedef {import('../shared/contracts.js').Engine} Engine */
 
@@ -37,8 +37,8 @@ function notImplemented(name) {
     throw new CommitQuestError('CQ_UNKNOWN', `The engine is not implemented yet (${name}).`, {
       hint: 'Set COMMITQUEST_ENGINE=fake to try the CLI with sample data.',
       details: { method: name },
-    });
-  };
+    })
+  }
 }
 
 /**
@@ -47,12 +47,12 @@ function notImplemented(name) {
  * @returns {Engine}
  */
 export function createEngine(options = {}) {
-  const env = options.env ?? process.env;
+  const env = options.env ?? process.env
   if (env.COMMITQUEST_ENGINE === 'fake') {
-    const scenario = /** @type {any} */ (env.COMMITQUEST_FAKE_SCENARIO || 'mid-game');
-    return createFakeEngine({ scenario, clock: options.clock, paths: options.paths });
+    const scenario = /** @type {any} */ (env.COMMITQUEST_FAKE_SCENARIO || 'mid-game')
+    return createFakeEngine({ scenario, clock: options.clock, paths: options.paths })
   }
-  const methods = Object.fromEntries(ENGINE_METHODS.map((name) => [name, notImplemented(name)]));
-  const auth = Object.fromEntries(ENGINE_AUTH_METHODS.map((name) => [name, notImplemented(`auth.${name}`)]));
-  return /** @type {Engine} */ (/** @type {unknown} */ ({ apiVersion: ENGINE_API_VERSION, ...methods, auth }));
+  const methods = Object.fromEntries(ENGINE_METHODS.map((name) => [name, notImplemented(name)]))
+  const auth = Object.fromEntries(ENGINE_AUTH_METHODS.map((name) => [name, notImplemented(`auth.${name}`)]))
+  return /** @type {Engine} */ (/** @type {unknown} */ ({ apiVersion: ENGINE_API_VERSION, ...methods, auth }))
 }

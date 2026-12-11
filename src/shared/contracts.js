@@ -9,7 +9,7 @@
  */
 
 /** Checked by the CLI at startup against `engine.apiVersion`. */
-export const ENGINE_API_VERSION = 1;
+export const ENGINE_API_VERSION = 1
 
 /** @typedef {import('./errors.js').ErrorCode} ErrorCode */
 /** @typedef {import('./event-kinds.js').Slot} Slot */
@@ -331,7 +331,7 @@ export const ENGINE_METHODS = Object.freeze([
   'updateConfig',
   'doctor',
   'exportData',
-]);
+])
 
 /** `engine.auth.*` method names. */
-export const ENGINE_AUTH_METHODS = Object.freeze(['status', 'login', 'logout']);
+export const ENGINE_AUTH_METHODS = Object.freeze(['status', 'login', 'logout'])
