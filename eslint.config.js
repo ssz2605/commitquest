@@ -1,11 +1,11 @@
 // ESLint flat config (ADR-012). Seam rules: MODULE_CONTRACTS.md §1 / §11.
-import js from '@eslint/js';
-import globals from 'globals';
+import js from '@eslint/js'
+import globals from 'globals'
 
 const ENGINE_INTERNALS = {
   group: ['**/engine/**', '!**/engine/index.js', '!**/engine/testing/fake-engine.js'],
   message: 'CLI/UI may import only the public engine factories (MODULE_CONTRACTS.md §1).',
-};
+}
 
 export default [
   { ignores: ['node_modules/**', 'coverage/**'] },
@@ -59,4 +59,4 @@ export default [
       ],
     },
   },
-];
+]

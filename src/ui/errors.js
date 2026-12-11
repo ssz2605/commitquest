@@ -3,9 +3,9 @@
  * The ONE error component (spec §3.10): red bold title · what happened ·
  * what to do next · (--debug: code + stack). Never prints raw stacks otherwise.
  */
-import { isCoreError } from '../core-contract.js';
-import { isErrorCode } from '../shared/errors.js';
-import { wrap } from './width.js';
+import { isCoreError } from '../core-contract.js'
+import { isErrorCode } from '../shared/errors.js'
+import { wrap } from './width.js'
 
 /** CoreError code → exit code (spec §3.10). Usage/unknown command → 1, cancel → 130. */
 export const EXIT = Object.freeze({
@@ -18,7 +18,7 @@ export const EXIT = Object.freeze({
   NOT_FOUND: 5,
   INVALID_STATE: 6,
   CANCELLED: 130,
-});
+})
 
 /**
  * UI error code → shared CQ_* code (src/shared/errors.js) for the --json ErrorDTO.
@@ -33,30 +33,30 @@ export const CQ_CODE = Object.freeze({
   UNKNOWN: 'CQ_UNKNOWN',
   USAGE: 'CQ_USAGE',
   CANCELLED: 'CQ_CANCELLED',
-});
+})
 
 /** Seconds → "12 minutes". @param {number | undefined} s */
 export function formatRetryAfter(s) {
-  if (!Number.isFinite(s) || /** @type {number} */ (s) <= 0) return 'a few minutes';
-  const n = /** @type {number} */ (s);
-  if (n < 60) return `${Math.ceil(n)} second${Math.ceil(n) === 1 ? '' : 's'}`;
+  if (!Number.isFinite(s) || /** @type {number} */ (s) <= 0) return 'a few minutes'
+  const n = /** @type {number} */ (s)
+  if (n < 60) return `${Math.ceil(n)} second${Math.ceil(n) === 1 ? '' : 's'}`
   if (n < 3600) {
-    const m = Math.ceil(n / 60);
-    return `${m} minute${m === 1 ? '' : 's'}`;
+    const m = Math.ceil(n / 60)
+    return `${m} minute${m === 1 ? '' : 's'}`
   }
-  const h = Math.ceil(n / 3600);
-  return `${h} hour${h === 1 ? '' : 's'}`;
+  const h = Math.ceil(n / 3600)
+  return `${h} hour${h === 1 ? '' : 's'}`
 }
 
 /** CLI-side errors (usage, cancel). */
 export class CliError extends Error {
   /** @param {'USAGE'|'CANCELLED'} code @param {string} message @param {{ hint?: string, title?: string }} [o] */
   constructor(code, message, o = {}) {
-    super(message);
-    this.name = 'CliError';
-    this.code = code;
-    this.hint = o.hint;
-    this.title = o.title;
+    super(message)
+    this.name = 'CliError'
+    this.code = code
+    this.hint = o.hint
+    this.title = o.title
   }
 }
 
@@ -79,25 +79,25 @@ export function describeError(err) {
     message: next ? `${what} ${next}` : what,
     exitCode: EXIT[code] ?? 1,
     ...extra,
-  });
+  })
   if (err instanceof CliError) {
-    if (err.code === 'CANCELLED') return m('CANCELLED', 'Cancelled', 'Stopped by you.', '', {});
+    if (err.code === 'CANCELLED') return m('CANCELLED', 'Cancelled', 'Stopped by you.', '', {})
     return m(
       'USAGE',
       err.title ?? 'Invalid usage',
       err.message,
       err.hint ?? 'Run `commitquest help` to see all commands.',
-    );
+    )
   }
   if (isCoreError(err)) {
-    const d = describeCoreError(err, m);
+    const d = describeCoreError(err, m)
     return {
       ...d,
       ...(err.engineCode ? { engineCode: err.engineCode } : {}),
       ...(err.details ? { details: err.details } : {}),
-    };
+    }
   }
-  return m('UNKNOWN', 'Something went wrong', 'An unexpected error occurred.', 'Re-run with --debug for details.');
+  return m('UNKNOWN', 'Something went wrong', 'An unexpected error occurred.', 'Re-run with --debug for details.')
 }
 
 /**
@@ -108,7 +108,7 @@ export function describeError(err) {
 function describeCoreError(err, m) {
   switch (err.code) {
     case 'AUTH_REQUIRED':
-      return m('AUTH_REQUIRED', 'Not signed in', 'You’re not signed in.', 'Run `commitquest login`.');
+      return m('AUTH_REQUIRED', 'Not signed in', 'You’re not signed in.', 'Run `commitquest login`.')
     case 'RATE_LIMITED':
       return m(
         'RATE_LIMITED',
@@ -116,30 +116,30 @@ function describeCoreError(err, m) {
         'GitHub rate limit reached.',
         `Try again in ${formatRetryAfter(err.retryAfter)}.`,
         { retryAfter: err.retryAfter },
-      );
+      )
     case 'NETWORK':
       return m(
         'NETWORK',
         'Can’t reach GitHub',
         `The connection to GitHub failed${err.message ? ` (${err.message})` : ''}.`,
         'Check your connection and retry.',
-      );
+      )
     case 'NOT_FOUND':
-      return m('NOT_FOUND', 'Not found', err.message || 'That couldn’t be found.', 'Check the id and try again.');
+      return m('NOT_FOUND', 'Not found', err.message || 'That couldn’t be found.', 'Check the id and try again.')
     case 'INVALID_STATE':
       return m(
         'INVALID_STATE',
         'Out of sync',
         err.message || 'Your local game state is inconsistent.',
         'Run `commitquest sync` to refresh your character.',
-      );
+      )
     default:
       return m(
         'UNKNOWN',
         'Something went wrong',
         err.message || 'An unexpected error occurred.',
         'Re-run with --debug for details.',
-      );
+      )
   }
 }
 
@@ -155,20 +155,20 @@ function describeCoreError(err, m) {
  */
 export function toErrorDTO(d, redact, redactDetails) {
   if (typeof redact !== 'function' || typeof redactDetails !== 'function') {
-    throw new TypeError('toErrorDTO needs redact functions for text and details');
+    throw new TypeError('toErrorDTO needs redact functions for text and details')
   }
-  const known = d.engineCode !== undefined && isErrorCode(d.engineCode) ? d.engineCode : undefined;
+  const known = d.engineCode !== undefined && isErrorCode(d.engineCode) ? d.engineCode : undefined
   const details =
     d.details || d.retryAfter !== undefined
       ? { ...d.details, ...(d.retryAfter !== undefined ? { retryAfter: d.retryAfter } : {}) }
-      : undefined;
+      : undefined
   return {
     code: known ?? CQ_CODE[/** @type {keyof typeof CQ_CODE} */ (d.code)] ?? 'CQ_UNKNOWN',
     message: redact(d.what),
     ...(d.next ? { hint: redact(d.next) } : {}),
     ...(details ? { details: redactDetails(details) } : {}),
     exitCode: d.exitCode,
-  };
+  }
 }
 
 /**
@@ -178,22 +178,22 @@ export function toErrorDTO(d, redact, redactDetails) {
  * @returns {string[]}
  */
 export function renderError(ui, err, { debug = false, redact = (s) => s } = {}) {
-  const d = describeError(err);
-  const { theme: t, glyphs: g } = ui;
-  const width = Math.max(20, Math.min(ui.cols, 80) - 4);
-  const lines = ['', `${t.danger(t.bold(`${g.fail} ${d.title}`))}`];
-  for (const l of wrap(redact(d.what), width)) lines.push(`  ${t.text(l)}`);
-  if (d.next) for (const l of wrap(redact(d.next), width - 2)) lines.push(`  ${t.info(`${g.arrow} `)}${t.text(l)}`);
+  const d = describeError(err)
+  const { theme: t, glyphs: g } = ui
+  const width = Math.max(20, Math.min(ui.cols, 80) - 4)
+  const lines = ['', `${t.danger(t.bold(`${g.fail} ${d.title}`))}`]
+  for (const l of wrap(redact(d.what), width)) lines.push(`  ${t.text(l)}`)
+  if (d.next) for (const l of wrap(redact(d.next), width - 2)) lines.push(`  ${t.info(`${g.arrow} `)}${t.text(l)}`)
   if (debug) {
-    lines.push(`  ${t.muted(`code: ${d.code}  exit: ${d.exitCode}`)}`);
-    const stack = err instanceof Error ? (err.stack ?? err.message) : String(err);
-    for (const l of redact(stack).split('\n').slice(0, 12)) lines.push(`  ${t.muted(l)}`);
-    let cause = err instanceof Error ? err.cause : undefined;
+    lines.push(`  ${t.muted(`code: ${d.code}  exit: ${d.exitCode}`)}`)
+    const stack = err instanceof Error ? (err.stack ?? err.message) : String(err)
+    for (const l of redact(stack).split('\n').slice(0, 12)) lines.push(`  ${t.muted(l)}`)
+    let cause = err instanceof Error ? err.cause : undefined
     while (cause) {
-      lines.push(`  ${t.muted(`caused by: ${redact(cause instanceof Error ? cause.message : String(cause))}`)}`);
-      cause = cause instanceof Error ? cause.cause : undefined;
+      lines.push(`  ${t.muted(`caused by: ${redact(cause instanceof Error ? cause.message : String(cause))}`)}`)
+      cause = cause instanceof Error ? cause.cause : undefined
     }
   }
-  lines.push('');
-  return lines;
+  lines.push('')
+  return lines
 }

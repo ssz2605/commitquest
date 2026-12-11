@@ -64,7 +64,7 @@ export const CORE_ERROR_CODES = Object.freeze([
   'NOT_FOUND',
   'INVALID_STATE',
   'UNKNOWN',
-]);
+])
 
 /** @typedef {'AUTH_REQUIRED'|'RATE_LIMITED'|'NETWORK'|'NOT_FOUND'|'INVALID_STATE'|'UNKNOWN'} CoreErrorCode */
 
@@ -77,16 +77,16 @@ export class CoreError extends Error {
    *   engineCode: the engine's CQ_* code, set by the engine adapter so --json reports it exactly
    */
   constructor(code, message, o = {}) {
-    super(message, o.cause === undefined ? undefined : { cause: o.cause });
-    this.name = 'CoreError';
+    super(message, o.cause === undefined ? undefined : { cause: o.cause })
+    this.name = 'CoreError'
     /** @type {CoreErrorCode} */
-    this.code = CORE_ERROR_CODES.includes(code) ? code : 'UNKNOWN';
+    this.code = CORE_ERROR_CODES.includes(code) ? code : 'UNKNOWN'
     /** @type {number | undefined} */
-    this.retryAfter = o.retryAfter;
+    this.retryAfter = o.retryAfter
     /** @type {string | undefined} */
-    this.engineCode = o.engineCode;
+    this.engineCode = o.engineCode
     /** @type {object | undefined} */
-    this.details = o.details;
+    this.details = o.details
   }
 }
 
@@ -98,5 +98,5 @@ export function isCoreError(e) {
       e !== null &&
       CORE_ERROR_CODES.includes(/** @type {any} */ (e).code) &&
       /** @type {any} */ (e).name === 'CoreError')
-  );
+  )
 }

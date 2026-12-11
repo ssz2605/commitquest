@@ -32,19 +32,19 @@ export const EXIT_CODES = Object.freeze({
   CQ_NOT_FOUND: 1,
   CQ_CANCELLED: 130,
   CQ_UNKNOWN: 1,
-});
+})
 
 /** @type {Readonly<{ [K in ErrorCode]: K }>} */
 export const ErrorCode = Object.freeze(
   /** @type {{ [K in ErrorCode]: K }} */ (Object.fromEntries(Object.keys(EXIT_CODES).map((k) => [k, k]))),
-);
+)
 
 /**
  * @param {unknown} code
  * @returns {code is ErrorCode}
  */
 export function isErrorCode(code) {
-  return typeof code === 'string' && Object.prototype.hasOwnProperty.call(EXIT_CODES, code);
+  return typeof code === 'string' && Object.prototype.hasOwnProperty.call(EXIT_CODES, code)
 }
 
 export class CommitQuestError extends Error {
@@ -54,16 +54,16 @@ export class CommitQuestError extends Error {
    * @param {{ hint?: string, details?: object, cause?: unknown }} [options]
    */
   constructor(code, message, options = {}) {
-    super(message, options.cause === undefined ? undefined : { cause: options.cause });
-    this.name = 'CommitQuestError';
+    super(message, options.cause === undefined ? undefined : { cause: options.cause })
+    this.name = 'CommitQuestError'
     /** @type {ErrorCode} */
-    this.code = isErrorCode(code) ? code : 'CQ_UNKNOWN';
+    this.code = isErrorCode(code) ? code : 'CQ_UNKNOWN'
     /** @type {number} */
-    this.exitCode = EXIT_CODES[this.code];
+    this.exitCode = EXIT_CODES[this.code]
     /** @type {string | undefined} */
-    this.hint = options.hint;
+    this.hint = options.hint
     /** @type {object | undefined} */
-    this.details = options.details;
+    this.details = options.details
   }
 }
 
@@ -74,8 +74,8 @@ export class CommitQuestError extends Error {
  * @returns {value is CommitQuestError}
  */
 export function isCommitQuestError(value) {
-  if (value instanceof CommitQuestError) return true;
-  if (typeof value !== 'object' || value === null) return false;
-  const v = /** @type {{ code?: unknown, exitCode?: unknown, message?: unknown }} */ (value);
-  return isErrorCode(v.code) && v.exitCode === EXIT_CODES[v.code] && typeof v.message === 'string';
+  if (value instanceof CommitQuestError) return true
+  if (typeof value !== 'object' || value === null) return false
+  const v = /** @type {{ code?: unknown, exitCode?: unknown, message?: unknown }} */ (value)
+  return isErrorCode(v.code) && v.exitCode === EXIT_CODES[v.code] && typeof v.message === 'string'
 }

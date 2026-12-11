@@ -3,14 +3,14 @@
  * Builds the per-run context: capabilities (flags > env > config), theme,
  * glyphs, terminal, clock, core, key reader. Commands receive only this.
  */
-import { createCore } from '../core.js';
-import { realClock } from '../ui/clock.js';
-import { createGlyphs, detectAscii } from '../ui/glyphs.js';
-import { createKeyReader, nullKeyReader } from '../ui/keymap.js';
-import { createUI } from '../ui/kit.js';
-import { createTerminal } from '../ui/terminal.js';
-import { createTheme, detectColorLevel } from '../ui/theme.js';
-import { redactString } from './redact.js';
+import { createCore } from '../core.js'
+import { realClock } from '../ui/clock.js'
+import { createGlyphs, detectAscii } from '../ui/glyphs.js'
+import { createKeyReader, nullKeyReader } from '../ui/keymap.js'
+import { createUI } from '../ui/kit.js'
+import { createTerminal } from '../ui/terminal.js'
+import { createTheme, detectColorLevel } from '../ui/theme.js'
+import { redactString } from './redact.js'
 
 /**
  * @typedef {{
@@ -54,9 +54,9 @@ import { redactString } from './redact.js';
  */
 
 const envOn = (env, k) => {
-  const v = env[k];
-  return v !== undefined && v !== '' && v !== '0' && v.toLowerCase() !== 'false';
-};
+  const v = env[k]
+  return v !== undefined && v !== '' && v !== '0' && v.toLowerCase() !== 'false'
+}
 
 /**
  * @param {{ json?: boolean, debug?: boolean, color?: boolean, ascii?: boolean, animation?: boolean }} flags
@@ -64,44 +64,44 @@ const envOn = (env, k) => {
  * @returns {Promise<Ctx>}
  */
 export async function createContext(flags, deps = {}) {
-  const env = deps.env ?? process.env;
-  const stdout = deps.stdout ?? process.stdout;
-  const stderr = deps.stderr ?? process.stderr;
-  const stdin = deps.stdin ?? process.stdin;
-  const isTTY = deps.isTTY ?? Boolean(stdout.isTTY);
-  const stdinIsTTY = deps.stdinIsTTY ?? Boolean(stdin?.isTTY);
-  const clock = deps.clock ?? realClock({ speed: env.CQ_SPEED ? Number(env.CQ_SPEED) || 1 : 1 });
-  const core = deps.core ?? createCore({ env, clock });
+  const env = deps.env ?? process.env
+  const stdout = deps.stdout ?? process.stdout
+  const stderr = deps.stderr ?? process.stderr
+  const stdin = deps.stdin ?? process.stdin
+  const isTTY = deps.isTTY ?? Boolean(stdout.isTTY)
+  const stdinIsTTY = deps.stdinIsTTY ?? Boolean(stdin?.isTTY)
+  const clock = deps.clock ?? realClock({ speed: env.CQ_SPEED ? Number(env.CQ_SPEED) || 1 : 1 })
+  const core = deps.core ?? createCore({ env, clock })
 
   // Persisted user settings (lowest precedence).
   /** @type {{ animation?: unknown, ascii?: unknown, color?: unknown }} */
-  let cfg = {};
+  let cfg = {}
   try {
     cfg = {
       animation: await core.config.get('animation'),
       ascii: await core.config.get('ascii'),
       color: await core.config.get('color'),
-    };
+    }
   } catch {
     /* config unavailable: defaults */
   }
 
-  const json = Boolean(flags.json);
-  const ci = envOn(env, 'CI');
-  const dumb = env.TERM === 'dumb';
-  const interactive = isTTY && (stdinIsTTY || Boolean(deps.keyInput)) && !json && !ci && !dumb;
-  const noColor = flags.color === false || (cfg.color === false && env.FORCE_COLOR === undefined);
-  const colorLevel = json ? 0 : detectColorLevel({ isTTY, env, noColor, platform: deps.platform });
-  const ascii = detectAscii({ ascii: Boolean(flags.ascii) || cfg.ascii === true, env, platform: deps.platform });
-  const animation = interactive && flags.animation !== false && cfg.animation !== false && !envOn(env, 'NO_ANIMATION');
+  const json = Boolean(flags.json)
+  const ci = envOn(env, 'CI')
+  const dumb = env.TERM === 'dumb'
+  const interactive = isTTY && (stdinIsTTY || Boolean(deps.keyInput)) && !json && !ci && !dumb
+  const noColor = flags.color === false || (cfg.color === false && env.FORCE_COLOR === undefined)
+  const colorLevel = json ? 0 : detectColorLevel({ isTTY, env, noColor, platform: deps.platform })
+  const ascii = detectAscii({ ascii: Boolean(flags.ascii) || cfg.ascii === true, env, platform: deps.platform })
+  const animation = interactive && flags.animation !== false && cfg.animation !== false && !envOn(env, 'NO_ANIMATION')
 
-  const term = createTerminal({ stdout, isTTY: isTTY && !json && !dumb, env, hooks: deps.hooks ?? true });
-  let theme = createTheme({ level: colorLevel });
-  let glyphs = createGlyphs(ascii);
-  const redact = (s) => redactString(s, env);
+  const term = createTerminal({ stdout, isTTY: isTTY && !json && !dumb, env, hooks: deps.hooks ?? true })
+  let theme = createTheme({ level: colorLevel })
+  let glyphs = createGlyphs(ascii)
+  const redact = (s) => redactString(s, env)
 
-  const controller = new AbortController();
-  deps.signal?.addEventListener('abort', () => controller.abort(), { once: true });
+  const controller = new AbortController()
+  deps.signal?.addEventListener('abort', () => controller.abort(), { once: true })
 
   /** @type {Ctx} */
   const ctx = {
@@ -116,14 +116,14 @@ export async function createContext(flags, deps = {}) {
     out: (line = '') => void stdout.write(`${line}\n`),
     err: (line = '') => void stderr.write(`${line}\n`),
     json: (data) => {
-      ctx.jsonResult = data;
+      ctx.jsonResult = data
     },
     redact,
     applySettings: (st) => {
-      if (st.animation !== undefined) ctx.caps.animation = interactive && st.animation && !envOn(env, 'NO_ANIMATION');
+      if (st.animation !== undefined) ctx.caps.animation = interactive && st.animation && !envOn(env, 'NO_ANIMATION')
       if (st.ascii !== undefined) {
-        ctx.caps.ascii = detectAscii({ ascii: st.ascii || Boolean(flags.ascii), env, platform: deps.platform });
-        glyphs = createGlyphs(ctx.caps.ascii);
+        ctx.caps.ascii = detectAscii({ ascii: st.ascii || Boolean(flags.ascii), env, platform: deps.platform })
+        glyphs = createGlyphs(ctx.caps.ascii)
       }
       if (st.color !== undefined && !json) {
         ctx.caps.colorLevel = detectColorLevel({
@@ -131,25 +131,25 @@ export async function createContext(flags, deps = {}) {
           env,
           noColor: flags.color === false || !st.color,
           platform: deps.platform,
-        });
-        theme = createTheme({ level: ctx.caps.colorLevel });
+        })
+        theme = createTheme({ level: ctx.caps.colorLevel })
       }
     },
-  };
+  }
 
   if (interactive) {
-    const input = deps.keyInput ?? stdin;
+    const input = deps.keyInput ?? stdin
     ctx.keys = createKeyReader({
       input,
       raw: !deps.keyInput,
       onInterrupt: () => controller.abort(),
-    });
+    })
   }
-  return ctx;
+  return ctx
 }
 
 /** Release terminal state. @param {Ctx} ctx */
 export function disposeContext(ctx) {
-  ctx.keys.close();
-  ctx.term.restore();
+  ctx.keys.close()
+  ctx.term.restore()
 }

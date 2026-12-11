@@ -1,6 +1,6 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import { CommitQuestError, EXIT_CODES, ErrorCode, isCommitQuestError } from '../../src/shared/errors.js';
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { CommitQuestError, EXIT_CODES, ErrorCode, isCommitQuestError } from '../../src/shared/errors.js'
 
 // Shared engine error contract (docs/PRD.md §13).
 test('EXIT_CODES match PRD §13', () => {
@@ -22,18 +22,18 @@ test('EXIT_CODES match PRD §13', () => {
     CQ_NOT_FOUND: 1,
     CQ_CANCELLED: 130,
     CQ_UNKNOWN: 1,
-  };
-  assert.deepEqual({ ...EXIT_CODES }, expected);
-  assert.deepEqual(Object.keys(ErrorCode).sort(), Object.keys(expected).sort());
-});
+  }
+  assert.deepEqual({ ...EXIT_CODES }, expected)
+  assert.deepEqual(Object.keys(ErrorCode).sort(), Object.keys(expected).sort())
+})
 
 test('CommitQuestError derives exitCode; unknown code falls back', () => {
-  const e = new CommitQuestError('CQ_AUTH_MISSING', 'no token', { hint: 'h' });
-  assert.equal(e.exitCode, 3);
-  assert.equal(e.hint, 'h');
-  assert.equal(new CommitQuestError(/** @type {any} */ ('NOPE'), 'x').code, 'CQ_UNKNOWN');
-  assert.ok(isCommitQuestError({ code: 'CQ_LOCKED', message: 'x', exitCode: EXIT_CODES.CQ_LOCKED }), 'duck-typed');
-  assert.ok(!isCommitQuestError({ code: 'CQ_LOCKED' }), 'a code alone is not an error callers can read');
-  assert.ok(!isCommitQuestError({ code: 'CQ_LOCKED', message: 'x', exitCode: 99 }), 'exit code must match the code');
-  assert.ok(!isCommitQuestError(new Error('x')));
-});
+  const e = new CommitQuestError('CQ_AUTH_MISSING', 'no token', { hint: 'h' })
+  assert.equal(e.exitCode, 3)
+  assert.equal(e.hint, 'h')
+  assert.equal(new CommitQuestError(/** @type {any} */ ('NOPE'), 'x').code, 'CQ_UNKNOWN')
+  assert.ok(isCommitQuestError({ code: 'CQ_LOCKED', message: 'x', exitCode: EXIT_CODES.CQ_LOCKED }), 'duck-typed')
+  assert.ok(!isCommitQuestError({ code: 'CQ_LOCKED' }), 'a code alone is not an error callers can read')
+  assert.ok(!isCommitQuestError({ code: 'CQ_LOCKED', message: 'x', exitCode: 99 }), 'exit code must match the code')
+  assert.ok(!isCommitQuestError(new Error('x')))
+})

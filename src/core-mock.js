@@ -10,10 +10,10 @@
  *   CQ_MOCK_HOME=<dir>        where mock config is persisted (default ~/.commitquest)
  *   CQ_MOCK_STEP_MS=<ms>      sync step duration override
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { CoreError } from './core-contract.js';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { CoreError } from './core-contract.js'
 
 /** @typedef {import('./core-contract.js').Item} Item */
 /** @typedef {import('./core-contract.js').Core} Core */
@@ -75,7 +75,7 @@ export const ITEMS = Object.freeze({
     slot: 'trinket',
     description: 'Explain your bug to it and the answer appears. +8 INT, +4 CON.',
   },
-});
+})
 
 const BOSS = Object.freeze({
   id: 'boss-pr-128',
@@ -83,7 +83,7 @@ const BOSS = Object.freeze({
   hp: 420,
   maxHp: 420,
   triggerRef: 'acme/web-app#128',
-});
+})
 
 const SYNC_STEPS = Object.freeze([
   { id: 'auth', label: 'Authenticating with GitHub...', detail: 'OAuth ok · scopes: repo, read:user' },
@@ -92,7 +92,7 @@ const SYNC_STEPS = Object.freeze([
   { id: 'reviews', label: 'Fetching code reviews...', detail: '23 reviews' },
   { id: 'issues', label: 'Fetching issues...', detail: '9 issues closed' },
   { id: 'calc', label: 'Calculating XP and character stats...', detail: 'Lv 12 · Full Stack Ranger' },
-]);
+])
 
 /** Which sync step fails for a given simulated error. */
 const FAIL_AT = {
@@ -102,7 +102,7 @@ const FAIL_AT = {
   NOT_FOUND: 'commits',
   INVALID_STATE: 'calc',
   UNKNOWN: 'reviews',
-};
+}
 
 const ERROR_MESSAGES = {
   AUTH_REQUIRED: 'Not signed in.',
@@ -111,7 +111,7 @@ const ERROR_MESSAGES = {
   NOT_FOUND: 'Resource not found.',
   INVALID_STATE: 'Local game state is inconsistent.',
   UNKNOWN: 'Something unexpected happened.',
-};
+}
 
 function story() {
   return {
@@ -184,7 +184,7 @@ function story() {
       },
     ],
     achievements: buildAchievements(),
-  };
+  }
 }
 
 function buildAchievements() {
@@ -196,14 +196,14 @@ function buildAchievements() {
     ['week-warrior', 'Week Warrior', 'Keep a 7-day streak', '2026-12-04'],
     ['boss-slayer', 'Boss Slayer', 'Defeat your first boss', '2026-11-20'],
     ['collector', 'Collector', 'Own 5 items', '2026-11-29'],
-  ].map(([id, name, description, date]) => ({ id, name, description, unlockedAt: `${date}T12:00:00Z` }));
+  ].map(([id, name, description, date]) => ({ id, name, description, unlockedAt: `${date}T12:00:00Z` }))
   const inProgress = [
     ['commit-warrior', 'Commit Warrior', 'Push 200 commits', 128, 200],
     ['streak-sage', 'Streak Sage', 'Keep a 14-day streak', 9, 14],
     ['polyglot', 'Polyglot', 'Contribute in 5 languages', 3, 5],
     ['reviewer-elite', 'Review Elite', 'Review 50 pull requests', 23, 50],
     ['merge-master', 'Merge Master', 'Merge 25 pull requests', 17, 25],
-  ].map(([id, name, description, progress, target]) => ({ id, name, description, progress, target }));
+  ].map(([id, name, description, progress, target]) => ({ id, name, description, progress, target }))
   const locked = [
     ['legendary-loot', 'Find a legendary item'],
     ['night-owl', 'Commit between 2 and 4 a.m.'],
@@ -217,8 +217,8 @@ function buildAchievements() {
     ['dragon-slayer', 'Defeat a boss-tier monster'],
     ['completionist', 'Finish 50 quests'],
     ['archivist', 'Sync a full year of history'],
-  ].map(([id, hint]) => ({ id, name: '???', description: hint }));
-  return [...unlocked, ...inProgress, ...locked];
+  ].map(([id, hint]) => ({ id, name: '???', description: hint }))
+  return [...unlocked, ...inProgress, ...locked]
 }
 
 function newAccount() {
@@ -239,7 +239,7 @@ function newAccount() {
     bosses: [],
     quests: [],
     achievements: [],
-  };
+  }
 }
 
 /**
@@ -251,34 +251,34 @@ function newAccount() {
  * @returns {Core & { _state: any }}
  */
 export function createMockCore(o = {}) {
-  const env = o.env ?? process.env;
-  const clock = o.clock;
-  const sleep = (ms) => (clock && !clock.instant && ms > 0 ? clock.sleep(ms) : Promise.resolve());
-  const stepMs = Number(env.CQ_MOCK_STEP_MS ?? o.stepMs ?? 700);
-  const latencyMs = o.latencyMs ?? 180;
-  const failCode = /** @type {any} */ (env.CQ_MOCK_ERROR || null);
-  const state = env.CQ_MOCK_SCENARIO === 'new' ? newAccount() : story();
+  const env = o.env ?? process.env
+  const clock = o.clock
+  const sleep = (ms) => (clock && !clock.instant && ms > 0 ? clock.sleep(ms) : Promise.resolve())
+  const stepMs = Number(env.CQ_MOCK_STEP_MS ?? o.stepMs ?? 700)
+  const latencyMs = o.latencyMs ?? 180
+  const failCode = /** @type {any} */ (env.CQ_MOCK_ERROR || null)
+  const state = env.CQ_MOCK_SCENARIO === 'new' ? newAccount() : story()
 
   // ---- persisted mock config (onboarding flag, auth, settings)
-  const home = env.CQ_MOCK_HOME || join(homedir(), '.commitquest');
-  const file = join(home, 'mock-config.json');
+  const home = env.CQ_MOCK_HOME || join(homedir(), '.commitquest')
+  const file = join(home, 'mock-config.json')
   /** @type {Record<string, unknown>} */
-  let config = {};
+  let config = {}
   try {
-    config = JSON.parse(readFileSync(file, 'utf8'));
+    config = JSON.parse(readFileSync(file, 'utf8'))
   } catch {
-    config = {};
+    config = {}
   }
-  if (env.CQ_MOCK_AUTH === '0') config.authenticated = false;
+  if (env.CQ_MOCK_AUTH === '0') config.authenticated = false
   const persist = () => {
     try {
-      mkdirSync(home, { recursive: true });
-      writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+      mkdirSync(home, { recursive: true })
+      writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`)
     } catch {
       /* read-only home: keep in memory */
     }
-  };
-  const authed = () => config.authenticated !== false;
+  }
+  const authed = () => config.authenticated !== false
 
   const fail = () => {
     if (failCode) {
@@ -286,62 +286,62 @@ export function createMockCore(o = {}) {
         failCode,
         ERROR_MESSAGES[failCode] ?? 'Simulated failure',
         failCode === 'RATE_LIMITED' ? { retryAfter: 720 } : {},
-      );
+      )
     }
-  };
+  }
   /** Gate for data calls. */
   const gate = async () => {
-    await sleep(latencyMs);
-    fail();
-    if (!authed()) throw new CoreError('AUTH_REQUIRED', 'Not signed in.');
-  };
-  const clone = (v) => structuredClone(v);
+    await sleep(latencyMs)
+    fail()
+    if (!authed()) throw new CoreError('AUTH_REQUIRED', 'Not signed in.')
+  }
+  const clone = (v) => structuredClone(v)
 
   /** @type {Core & { _state: any }} */
   const core = {
     _state: state,
     auth: {
       async status() {
-        await sleep(latencyMs);
-        fail();
-        return authed() ? { authenticated: true, login: state.character.name } : { authenticated: false };
+        await sleep(latencyMs)
+        fail()
+        return authed() ? { authenticated: true, login: state.character.name } : { authenticated: false }
       },
       async login(cb = {}) {
-        fail();
-        cb.onDeviceCode?.({ code: 'WDJB-MJHT', url: 'https://github.com/login/device' });
-        cb.onWaiting?.();
-        await sleep(2400);
-        config.authenticated = true;
-        persist();
-        return { login: state.character.name, name: 'Developer 123' };
+        fail()
+        cb.onDeviceCode?.({ code: 'WDJB-MJHT', url: 'https://github.com/login/device' })
+        cb.onWaiting?.()
+        await sleep(2400)
+        config.authenticated = true
+        persist()
+        return { login: state.character.name, name: 'Developer 123' }
       },
       async logout() {
-        await sleep(latencyMs);
-        config.authenticated = false;
-        persist();
+        await sleep(latencyMs)
+        config.authenticated = false
+        persist()
       },
     },
     sync: {
       async run(cb = {}) {
-        const failAt = failCode ? (FAIL_AT[failCode] ?? 'reviews') : null;
-        if (!failCode && !authed()) throw new CoreError('AUTH_REQUIRED', 'Not signed in.');
-        const n = SYNC_STEPS.length;
+        const failAt = failCode ? (FAIL_AT[failCode] ?? 'reviews') : null
+        if (!failCode && !authed()) throw new CoreError('AUTH_REQUIRED', 'Not signed in.')
+        const n = SYNC_STEPS.length
         for (let i = 0; i < n; i += 1) {
-          const s = SYNC_STEPS[i];
-          cb.onStep?.({ id: s.id, label: s.label, state: 'start' });
-          const ticks = 5;
+          const s = SYNC_STEPS[i]
+          cb.onStep?.({ id: s.id, label: s.label, state: 'start' })
+          const ticks = 5
           for (let k = 1; k <= ticks; k += 1) {
-            await sleep(stepMs / ticks);
+            await sleep(stepMs / ticks)
             if (failAt === s.id && k === 3) {
-              cb.onStep?.({ id: s.id, label: s.label, state: 'error' });
-              fail();
+              cb.onStep?.({ id: s.id, label: s.label, state: 'error' })
+              fail()
             }
-            cb.onProgress?.(((i + k / ticks) / n) * 100);
+            cb.onProgress?.(((i + k / ticks) / n) * 100)
           }
-          const detail = env.CQ_MOCK_SCENARIO === 'new' ? newDetail(s.id) : s.detail;
-          cb.onStep?.({ id: s.id, label: s.label, state: 'done', detail });
+          const detail = env.CQ_MOCK_SCENARIO === 'new' ? newDetail(s.id) : s.detail
+          cb.onStep?.({ id: s.id, label: s.label, state: 'done', detail })
         }
-        const c = state.character;
+        const c = state.character
         return env.CQ_MOCK_SCENARIO === 'new'
           ? {
               commits: 0,
@@ -360,53 +360,53 @@ export function createMockCore(o = {}) {
               xpGained: 1847,
               level: c.level,
               className: c.class,
-            };
+            }
       },
     },
     character: {
       async get() {
-        await gate();
-        return clone(state.character);
+        await gate()
+        return clone(state.character)
       },
     },
     activity: {
       async recent({ limit = 5 } = {}) {
-        await gate();
-        return clone(state.activity.slice(0, limit));
+        await gate()
+        return clone(state.activity.slice(0, limit))
       },
       /** Live mode: a fresh commit every ~6 s (real timers; unused under the instant clock). */
       subscribe(fn) {
-        if (clock?.instant) return () => {};
-        let n = 0;
-        const repos = ['acme/web-app', 'acme/api', 'acme/docs'];
+        if (clock?.instant) return () => {}
+        let n = 0
+        const repos = ['acme/web-app', 'acme/api', 'acme/docs']
         const id = setInterval(
           () => {
-            const d = new Date();
-            const hh = String(d.getHours()).padStart(2, '0');
-            const mm = String(d.getMinutes()).padStart(2, '0');
-            fn({ type: 'commit', at: `2026-12-06T${hh}:${mm}:00`, repo: repos[n++ % repos.length], xp: 10 });
+            const d = new Date()
+            const hh = String(d.getHours()).padStart(2, '0')
+            const mm = String(d.getMinutes()).padStart(2, '0')
+            fn({ type: 'commit', at: `2026-12-06T${hh}:${mm}:00`, repo: repos[n++ % repos.length], xp: 10 })
           },
           Number(env.CQ_MOCK_LIVE_MS ?? 6000),
-        );
-        return () => clearInterval(id);
+        )
+        return () => clearInterval(id)
       },
     },
     battles: {
       async pending() {
-        await gate();
-        return clone(state.bosses);
+        await gate()
+        return clone(state.bosses)
       },
       async fight(bossId) {
-        await gate();
-        const boss = state.bosses.find((b) => b.id === bossId);
-        if (!boss) throw new CoreError('NOT_FOUND', `No pending boss "${bossId}".`);
-        state.bosses = state.bosses.filter((b) => b.id !== bossId);
-        const c = state.character;
-        c.level += 1;
-        c.xp += 500; // story values only; real XP math is Person A's
-        c.xpToNext = 4630;
-        c.stats = { str: c.stats.str + 2, int: c.stats.int + 1, dex: c.stats.dex + 2, con: c.stats.con + 1 };
-        state.bag.unshift(ITEMS.duck);
+        await gate()
+        const boss = state.bosses.find((b) => b.id === bossId)
+        if (!boss) throw new CoreError('NOT_FOUND', `No pending boss "${bossId}".`)
+        state.bosses = state.bosses.filter((b) => b.id !== bossId)
+        const c = state.character
+        c.level += 1
+        c.xp += 500 // story values only; real XP math is Person A's
+        c.xpToNext = 4630
+        c.stats = { str: c.stats.str + 2, int: c.stats.int + 1, dex: c.stats.dex + 2, con: c.stats.con + 1 }
+        state.bag.unshift(ITEMS.duck)
         return {
           rounds: [
             { actor: 'hero', action: 'git commit -m "fix: guard null deref"', damage: 120, bossHpAfter: 300 },
@@ -417,55 +417,55 @@ export function createMockCore(o = {}) {
           xpGained: 500,
           leveledUp: { from: 12, to: 13, statGains: { str: 2, int: 1, dex: 2, con: 1 } },
           itemUnlocked: clone(ITEMS.duck),
-        };
+        }
       },
     },
     inventory: {
       async list() {
-        await gate();
-        return { equipped: clone(state.character.equipped), bag: clone(state.bag) };
+        await gate()
+        return { equipped: clone(state.character.equipped), bag: clone(state.bag) }
       },
       async equip(itemId) {
-        await gate();
-        const item = state.bag.find((i) => i.id === itemId);
-        if (!item) throw new CoreError('NOT_FOUND', `You don’t have "${itemId}" in your bag.`);
-        const occupied = state.character.equipped.find((i) => i.slot === item.slot);
-        state.bag = state.bag.filter((i) => i.id !== itemId);
-        state.character.equipped = state.character.equipped.filter((i) => i.slot !== item.slot);
-        if (occupied) state.bag.push(occupied);
-        state.character.equipped.push(item);
+        await gate()
+        const item = state.bag.find((i) => i.id === itemId)
+        if (!item) throw new CoreError('NOT_FOUND', `You don’t have "${itemId}" in your bag.`)
+        const occupied = state.character.equipped.find((i) => i.slot === item.slot)
+        state.bag = state.bag.filter((i) => i.id !== itemId)
+        state.character.equipped = state.character.equipped.filter((i) => i.slot !== item.slot)
+        if (occupied) state.bag.push(occupied)
+        state.character.equipped.push(item)
       },
       async unequip(itemId) {
-        await gate();
-        const item = state.character.equipped.find((i) => i.id === itemId);
-        if (!item) throw new CoreError('INVALID_STATE', `"${itemId}" is not equipped.`);
-        state.character.equipped = state.character.equipped.filter((i) => i.id !== itemId);
-        state.bag.push(item);
+        await gate()
+        const item = state.character.equipped.find((i) => i.id === itemId)
+        if (!item) throw new CoreError('INVALID_STATE', `"${itemId}" is not equipped.`)
+        state.character.equipped = state.character.equipped.filter((i) => i.id !== itemId)
+        state.bag.push(item)
       },
     },
     quests: {
       async list({ status } = {}) {
-        await gate();
-        return clone(status ? state.quests.filter((q) => q.status === status) : state.quests);
+        await gate()
+        return clone(status ? state.quests.filter((q) => q.status === status) : state.quests)
       },
     },
     achievements: {
       async list() {
-        await gate();
-        return clone(state.achievements);
+        await gate()
+        return clone(state.achievements)
       },
     },
     config: {
       async get(key) {
-        return config[key];
+        return config[key]
       },
       async set(key, value) {
-        config[key] = value;
-        persist();
+        config[key] = value
+        persist()
       },
     },
-  };
-  return core;
+  }
+  return core
 }
 
 /** @param {string} id */
@@ -477,7 +477,7 @@ function newDetail(id) {
     reviews: '0 reviews',
     issues: '0 issues closed',
     calc: 'Lv 1 · Novice',
-  }[id];
+  }[id]
 }
 
-export { SYNC_STEPS, BOSS };
+export { SYNC_STEPS, BOSS }

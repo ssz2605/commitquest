@@ -3,25 +3,25 @@
  * Time-based animation helpers: spinner, typewriter, counters, player loop.
  * Pure functions of time `t` (ms) so frames are testable.
  */
-import { easeOut } from './clock.js';
+import { easeOut } from './clock.js'
 
-export const SPINNER_MS = 80;
+export const SPINNER_MS = 80
 
 /** @param {import('./kit.js').UI} ui @param {number} t */
 export function spinnerFrame(ui, t) {
-  const frames = ui.glyphs.spinner;
-  return frames[Math.floor(t / SPINNER_MS) % frames.length];
+  const frames = ui.glyphs.spinner
+  return frames[Math.floor(t / SPINNER_MS) % frames.length]
 }
 
 /** Characters revealed after t ms. @param {string} text @param {number} t @param {number} msPerChar */
 export function typed(text, t, msPerChar) {
-  return text.slice(0, Math.max(0, Math.min(text.length, Math.floor(t / msPerChar))));
+  return text.slice(0, Math.max(0, Math.min(text.length, Math.floor(t / msPerChar))))
 }
 
 /** Eased counter from a→b over duration. @param {number} a @param {number} b @param {number} t @param {number} dur */
 export function countUp(a, b, t, dur) {
-  if (dur <= 0 || t >= dur) return b;
-  return Math.round(a + (b - a) * easeOut(t / dur));
+  if (dur <= 0 || t >= dur) return b
+  return Math.round(a + (b - a) * easeOut(t / dur))
 }
 
 /**
@@ -32,16 +32,16 @@ export function countUp(a, b, t, dur) {
  */
 export async function animate({ clock, duration, fps = 30, draw, signal }) {
   if (clock.instant || duration <= 0) {
-    draw(duration);
-    return;
+    draw(duration)
+    return
   }
-  const start = clock.now();
-  const step = Math.round(1000 / fps);
+  const start = clock.now()
+  const step = Math.round(1000 / fps)
   for (;;) {
-    const t = clock.now() - start;
-    if (t >= duration || signal?.aborted) break;
-    draw(t);
-    await clock.sleep(step, signal);
+    const t = clock.now() - start
+    if (t >= duration || signal?.aborted) break
+    draw(t)
+    await clock.sleep(step, signal)
   }
-  draw(duration);
+  draw(duration)
 }

@@ -22,7 +22,7 @@ export const HERO = Object.freeze({
     '..bb....bb..',
     '.bbb....bbb.',
   ],
-});
+})
 
 export const NULL_POINTER_PHANTOM = Object.freeze({
   name: 'Null Pointer Phantom',
@@ -41,6 +41,6 @@ export const NULL_POINTER_PHANTOM = Object.freeze({
     '.kwkwwwwkwk.',
     '..k.kwwk.k..',
   ],
-});
+})
 
 /** @typedef {{ name: string, label?: string, palette: Record<string,string>, rows: readonly string[] }} Sprite */
