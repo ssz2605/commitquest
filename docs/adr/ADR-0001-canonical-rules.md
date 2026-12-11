@@ -87,8 +87,10 @@ tests must match the fixture.
   passes `equip:<operation id>`, generated once per user action and reused on retry, so a retried equip is
   skipped instead of undoing a later unequip. The store rejects an equip or unequip without one; it never
   makes up a counter id for them.
-- Replacing `character`, `streak` or `coverage` is journaled as a `state_set` entry (`set:<seq>`) in the same
-  write group as the facts it goes with, so a crash after the append replays it too.
+- Replacing `character`, `streak` or `coverage` is journaled as a `state_set` entry in the same write group as
+  the facts it goes with, so a crash after the append replays it too. Its id is stable, never a counter:
+  `set:facts:<hash of the group's fact ids>` when it goes with facts, so retrying the same write skips it with
+  them, and `set:op:<operation id>` from the caller when it stands alone.
 
 *Rationale:* ids taken from the source make retries and repeated syncs idempotent without trusting the caller.
 *Impact:* #38 (store), #33, #37, #40, #31.
