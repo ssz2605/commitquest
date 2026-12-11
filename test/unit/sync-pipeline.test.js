@@ -59,7 +59,9 @@ function memoryStore() {
           skipped.push(entry.id)
           continue
         }
-        if (entry.payload.activityId && !ids.has(entry.payload.activityId)) throw new Error(`write order: ${entry.id}`)
+        // As in the store (#45): a private_mark may name an activity never recorded; everything else must follow it.
+        const refers = entry.type !== 'private_mark' && entry.payload.activityId
+        if (refers && !ids.has(entry.payload.activityId)) throw new Error(`write order: ${entry.id}`)
         const stored = { seq: journal.length + 1, ...structuredClone(entry) }
         journal.push(stored)
         appended.push(stored)
@@ -642,7 +644,10 @@ describe('planEntries privacy', () => {
       return { outcome: 'win', seed: 1 }
     }
     const plan = planEntries([activity], [], { resolveBattle })
-    assert.deepEqual(plan.entries, [])
+    // Only the mark that keeps a later public copy out: nothing from the activity itself.
+    assert.deepEqual(plan.entries, [
+      { type: 'private_mark', id: `private:${activity.id}`, payload: { activityId: activity.id } },
+    ])
     assert.equal(calls, 0)
     const optedIn = planEntries([activity], [], { resolveBattle, includePrivate: true })
     assert.ok(optedIn.entries.some((e) => e.type === 'activity'))
@@ -801,7 +806,11 @@ describe('private history in a public-only run', () => {
     const result = await sync([privatePush], store)
     assert.equal(result.newActivities, 0)
     assert.equal(result.duplicatesSkipped, 0)
-    assert.equal(store.journal.length, 0)
+    assert.deepEqual(
+      store.journal.map((e) => [e.type, e.payload]),
+      [['private_mark', { activityId: 'act:rest:PushEvent:206' }]],
+      'only the mark',
+    )
   })
 })
 
@@ -869,7 +878,11 @@ describe('copies of one event in a batch', () => {
     const publicCopy = prMerged(41, '2026-12-06T10:00:00Z', { id: 401 })
     const result = await sync([publicCopy, { ...publicCopy, visibility: 'private' }], store, { resolveBattle })
     assert.equal(result.newActivities, 0)
-    assert.equal(store.journal.length, 0, 'nothing recorded or awarded')
+    assert.deepEqual(
+      store.journal.map((e) => [e.type, e.payload]),
+      [['private_mark', { activityId: 'act:rest:PullRequestEvent:401' }]],
+      'nothing recorded or awarded, only the mark',
+    )
     assert.equal(calls, 0)
   })
 
@@ -947,5 +960,91 @@ describe('details kept for a pending battle', () => {
     await sync([merge(53, 503, { nodeId: 'PR_53', additions: 10, deletions: 4 })], store, { resolveBattle: needsLines })
     await sync([merge(53, 503, { nodeId: 'PR_53' })], store)
     assert.equal(store.journal.length, size)
+  })
+})
+
+describe('privacy across runs for an event never recorded', () => {
+  const resolver = () => {
+    const r = () => {
+      r.calls += 1
+      return { outcome: 'win', seed: 1 }
+    }
+    r.calls = 0
+    return r
+  }
+
+  it('refuses a later public copy of a private event a public-only run refused', async () => {
+    const store = memoryStore()
+    const publicCopy = prMerged(61, '2026-12-06T10:00:00Z', { id: 601 })
+    await sync([{ ...publicCopy, visibility: 'private' }], store)
+    const resolveBattle = resolver()
+    const later = await sync([publicCopy], store, { resolveBattle })
+    assert.equal(later.newActivities, 0)
+    assert.equal(resolveBattle.calls, 0)
+    assert.deepEqual(
+      store.journal.map((e) => e.type),
+      ['private_mark'],
+      'no activity, award or battle',
+    )
+  })
+
+  it('records it as private, not public, when a later run opts in', async () => {
+    const store = memoryStore()
+    const publicCopy = prMerged(62, '2026-12-06T10:00:00Z', { id: 602 })
+    await sync([{ ...publicCopy, visibility: 'private' }], store)
+    const resolveBattle = resolver()
+    const optedIn = await sync([publicCopy], store, { resolveBattle, includePrivate: true })
+    assert.equal(optedIn.newActivities, 1)
+    const activity = store.journal.find((e) => e.type === 'activity')
+    assert.equal(activity.payload.repository.private, true, 'the stricter label is kept')
+    const after = await sync([], store, { resolveBattle: resolver() })
+    assert.equal(after.battles.length, 0, 'and a public-only run leaves it alone')
+  })
+
+  it('writes the mark once', async () => {
+    const store = memoryStore()
+    const privateCopy = { ...prMerged(63, '2026-12-06T10:00:00Z', { id: 603 }), visibility: 'private' }
+    await sync([privateCopy], store)
+    await sync([privateCopy], store)
+    assert.equal(store.journal.length, 1)
+  })
+})
+
+describe('details learned after the node id', () => {
+  const needsLines = (a) => (a.payload.details.linesAdded == null ? null : { outcome: 'win', seed: 1 })
+  const merge = (n, id, fields) =>
+    ev(
+      'PullRequestEvent',
+      { action: 'closed', number: n, title: `PR ${n}`, merged: true, ...fields },
+      '2026-12-06T10:00:00Z',
+      {
+        id,
+      },
+    )
+
+  it('keeps lines a copy brings after the node id was learned without them', async () => {
+    const store = memoryStore()
+    await sync([merge(71, 701, {})], store)
+    await sync([merge(71, 701, { nodeId: 'PR_71' })], store)
+    await sync([merge(71, 701, { nodeId: 'PR_71', additions: 1000 })], store)
+    assert.ok(store.journal.some((e) => e.id === 'pr-id:act:rest:PullRequestEvent:701:details:linesAdded'))
+    const later = await runSync({
+      client: fakeClient([], { notModified: true }),
+      store,
+      username: USER,
+      clock,
+      resolveBattle: needsLines,
+    })
+    assert.deepEqual(
+      later.battles.map((b) => b.id),
+      ['battle:PR_71'],
+    )
+    await sync([merge(71, 701, { nodeId: 'PR_71', additions: 1000, deletions: 5 })], store, {
+      resolveBattle: needsLines,
+    })
+    assert.ok(
+      !store.journal.some((e) => e.id.includes(':details:linesRemoved')),
+      'nothing more once the battle is settled',
+    )
   })
 })

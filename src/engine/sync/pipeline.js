@@ -148,20 +148,43 @@ function issueKey(p) {
 
 /**
  * Plan the journal entries for new activities. Pure.
- * @param {NormalizedActivity[]} activities  sorted, deduped
+ * @param {NormalizedActivity[]} batch  sorted, deduped
  * @param {JournalEntry[]} journal  existing entries
  * @param {{ rules?: import('./rules.js').AwardRules, resolveBattle?: BattleResolver, includePrivate?: boolean }} [options]
  *   `includePrivate`: this run's private-activity opt-in; earlier private merges reach the resolver only with it.
  */
-export function planEntries(activities, journal, { rules = defaultRules, resolveBattle, includePrivate = false } = {}) {
+export function planEntries(batch, journal, { rules = defaultRules, resolveBattle, includePrivate = false } = {}) {
   const known = new Set(journal.map((e) => e.id))
+  // Privacy is classified per activity and only ever tightens. An activity is private if its record says so, if a
+  // private_mark says an earlier copy was, or if a copy in this batch is. A mark holds nothing but the activity id.
+  const marked = new Set(
+    journal.filter((e) => e.type === 'private_mark').map((e) => /** @type {any} */ (e).payload.activityId),
+  )
+  /** @param {NormalizedActivity} a */
+  const copyPrivate = (a) => Boolean(a.payload.repository?.private) || marked.has(a.id)
+  // A copy of an event an earlier copy showed private is private too, even if this one says public.
+  const activities = batch.map((a) =>
+    marked.has(a.id) && a.payload.repository && !a.payload.repository.private
+      ? { ...a, payload: { ...a.payload, repository: { ...a.payload.repository, private: true } } }
+      : a,
+  )
   // The privacy opt-in is enforced here too, not only by the client: without it, a private activity is neither
   // stored nor shown to the resolver, whoever calls the planner.
-  const allowed = activities.filter((a) => includePrivate || !a.payload.repository?.private)
+  const allowed = activities.filter((a) => includePrivate || !copyPrivate(a))
   const fresh = allowed.filter((a) => !known.has(a.id))
+  // A refused private copy of an event never recorded leaves only a mark, so a later public copy of the same event
+  // is still refused. Nothing from the copy is kept.
+  const refusedMarks = activities
+    .filter((a) => !includePrivate && copyPrivate(a) && !known.has(a.id) && !marked.has(a.id))
+    .map((a) => ({ type: 'private_mark', id: `private:${a.id}`, payload: { activityId: a.id } }))
   const history = historyFrom(journal, fresh)
   /** @type {{ type: string, id: string, payload: Record<string, any> }[]} */
   const entries = []
+  for (const mark of refusedMarks) {
+    if (known.has(mark.id)) continue
+    entries.push(mark)
+    known.add(mark.id)
+  }
   const awards = []
   const battles = []
   /** Issues whose closure already earned XP. */
@@ -186,13 +209,9 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
   // A merge recorded while no resolver was wired in, or that the resolver could not settle, gets its battle on a
   // later sync: the battle id is still free, so it is planned now.
   const batchCopy = new Map(activities.map((a) => [a.id, a]))
-  // Privacy is classified per activity and only ever tightens. An activity is private if its record says so, if a
-  // private_mark says an earlier copy was, or if a copy in this batch is. A private copy of an activity recorded as
-  // public leaves a private_mark, with or without the opt-in and holding nothing from the copy, so later runs (even
-  // an empty batch or a 304) keep treating it as private, for battles and corrections alike.
-  const marked = new Set(
-    journal.filter((e) => e.type === 'private_mark').map((e) => /** @type {any} */ (e).payload.activityId),
-  )
+  // A private copy of an activity recorded as public leaves a private_mark, with or without the opt-in and holding
+  // nothing from the copy, so later runs (even an empty batch or a 304) keep treating it as private, for battles
+  // and corrections alike.
   /** @type {Set<string>} */
   const privateIds = new Set()
   for (const e of journal) {
@@ -210,21 +229,23 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
   // entry an earlier copy left. That entry is written whether or not the battle settles now, so a later sync that
   // fetches nothing (a 304, or an empty batch) can still plan it. It also keeps the details the copy added (lines
   // changed, for example), which the resolver may need to settle the battle on that later sync.
-  /** @type {Map<string, string>} */
-  const identities = new Map()
-  /** @type {Map<string, Record<string, unknown>>} */
-  const keptDetails = new Map()
-  for (const e of journal) {
-    const p = /** @type {any} */ (e).payload
-    if (e.type === 'pr_identity' && typeof p?.prNodeId === 'string' && !identities.has(p.activityId)) {
-      identities.set(p.activityId, p.prNodeId)
-      if (p.details && typeof p.details === 'object') keptDetails.set(p.activityId, p.details)
-    }
-  }
   /** @param {Record<string, any>} into @param {Record<string, unknown> | undefined} from  non-null values win */
   const mergeDetails = (into, from) => {
     for (const [key, value] of Object.entries(from ?? {})) if (value != null) into[key] = value
     return into
+  }
+  /** @type {Map<string, string>} */
+  const identities = new Map()
+  /** Details kept for each merge, from its pr_identity entry and any detail updates after it, oldest first. */
+  /** @type {Map<string, Record<string, unknown>>} */
+  const keptDetails = new Map()
+  for (const e of journal) {
+    const p = /** @type {any} */ (e).payload
+    if (e.type !== 'pr_identity' || typeof p?.prNodeId !== 'string') continue
+    if (!identities.has(p.activityId)) identities.set(p.activityId, p.prNodeId)
+    if (p.details && typeof p.details === 'object') {
+      keptDetails.set(p.activityId, mergeDetails({ ...keptDetails.get(p.activityId) }, p.details))
+    }
   }
   for (const e of journal) {
     if (e.type !== 'activity') continue
@@ -249,21 +270,25 @@ export function planEntries(activities, journal, { rules = defaultRules, resolve
         ([k, v]) => k !== 'prNodeId' && v != null && stored[k] == null,
       ),
     )
-    const identity = () => {
-      const id = `pr-id:${e.id}`
-      const payload = { activityId: e.id, prNodeId: nodeId, ...(Object.keys(added).length ? { details: added } : {}) }
-      if (!known.has(id)) entries.push({ type: 'pr_identity', id, payload })
+    /** @param {string} id @param {Record<string, unknown>} payload */
+    const keep = (id, payload) => {
+      if (!known.has(id))
+        entries.push({ type: 'pr_identity', id, payload: { activityId: e.id, prNodeId: nodeId, ...payload } })
       known.add(id)
     }
-    if (learned && !recordedNodeId && !identities.has(e.id)) identity()
+    const firstIdentity = Boolean(learned && !recordedNodeId && !identities.has(e.id))
+    if (firstIdentity) keep(`pr-id:${e.id}`, Object.keys(added).length ? { details: added } : {})
     // The opt-in allows processing a private merge, not relabeling it: the resolver sees the effective label.
     const repository = { ...recorded.payload.repository, private: isPrivate }
     planBattle({
       ...recorded,
       payload: { ...recorded.payload, repository, details: { ...details, prNodeId: nodeId ?? null } },
     })
-    // A merge whose node id was already known, and whose battle is still pending, keeps what this copy added too.
-    if (nodeId && Object.keys(added).length && !identities.has(e.id) && !known.has(`battle:${nodeId}`)) identity()
+    // While the battle is pending, details a copy adds after the node id is known are kept in an entry of their
+    // own, named for the fields it fills: a field is filled once, so a retry plans the same id and is skipped.
+    if (!firstIdentity && nodeId && Object.keys(added).length && !known.has(`battle:${nodeId}`)) {
+      keep(`pr-id:${e.id}:details:${Object.keys(added).sort().join(',')}`, { details: added })
+    }
   }
   for (const activity of fresh) {
     entries.push({ type: 'activity', id: activity.id, payload: activity.payload })
