@@ -4,14 +4,14 @@
  * validates the viewer and scopes, and only then hands back a client, so
  * invalid auth never reaches code that writes local data.
  */
-import { checkScopes, resolveAuth } from './auth.js';
-import { createGithubClient } from './client.js';
+import { checkScopes, resolveAuth } from './auth.js'
+import { createGithubClient } from './client.js'
 
-export { checkScopes, readGhToken, readKeychain, resolveAuth } from './auth.js';
-export { createGithubClient, toRawEvent } from './client.js';
-export { createFileEtagStore, createMemoryEtagStore } from './etag-store.js';
-export { mapGithubError } from './errors.js';
-export { createSecret, scrub } from './secret.js';
+export { checkScopes, readGhToken, readKeychain, resolveAuth } from './auth.js'
+export { createGithubClient, toRawEvent } from './client.js'
+export { createFileEtagStore, createMemoryEtagStore } from './etag-store.js'
+export { mapGithubError } from './errors.js'
+export { createSecret, scrub } from './secret.js'
 
 /**
  * @param {Parameters<typeof resolveAuth>[0] & {
@@ -25,14 +25,14 @@ export { createSecret, scrub } from './secret.js';
  * >}
  */
 export async function connectGithub({ includePrivate = false, client: clientOptions = {}, ...authOptions } = {}) {
-  const auth = await resolveAuth(authOptions);
+  const auth = await resolveAuth(authOptions)
   if (auth.source === 'demo' || !auth.token) {
-    return { mode: 'demo', source: 'demo', client: null, viewer: null, includesPrivate: false };
+    return { mode: 'demo', source: 'demo', client: null, viewer: null, includesPrivate: false }
   }
   // The connection's privacy choice is the client's default, so a call can't pull in private data by omission.
-  const client = createGithubClient({ ...clientOptions, includePrivate, token: auth.token });
-  const viewer = await client.getViewer();
-  const { verified } = checkScopes(viewer, { includePrivate });
+  const client = createGithubClient({ ...clientOptions, includePrivate, token: auth.token })
+  const viewer = await client.getViewer()
+  const { verified } = checkScopes(viewer, { includePrivate })
   return {
     mode: 'live',
     source: auth.source,
@@ -40,5 +40,5 @@ export async function connectGithub({ includePrivate = false, client: clientOpti
     viewer,
     scopesVerified: verified,
     includesPrivate: includePrivate,
-  };
+  }
 }

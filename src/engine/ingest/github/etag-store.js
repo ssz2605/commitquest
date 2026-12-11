@@ -7,8 +7,8 @@
  * previous ETag stays, so a retry fetches again instead of getting a 304 for
  * events that were never delivered.
  */
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 
 /**
  * `pages` and `complete` say how much the ETag covers: it validates page 1 only, so it may be reused
@@ -20,13 +20,13 @@ import { dirname } from 'node:path';
 /** @returns {EtagStore} */
 export function createMemoryEtagStore() {
   /** @type {Map<string, EtagEntry>} */
-  const map = new Map();
+  const map = new Map()
   return {
     get: async (key) => map.get(key),
     set: async (key, entry) => {
-      map.set(key, { ...entry, savedAt: new Date().toISOString() });
+      map.set(key, { ...entry, savedAt: new Date().toISOString() })
     },
-  };
+  }
 }
 
 /**
@@ -35,43 +35,47 @@ export function createMemoryEtagStore() {
  */
 export function createFileEtagStore(file) {
   /** @type {Record<string, EtagEntry> | null} */
-  let cache = null;
+  let cache = null
   const load = async () => {
-    if (cache) return cache;
+    if (cache) return cache
     try {
-      const parsed = JSON.parse(await readFile(file, 'utf8'));
-      cache = parsed && typeof parsed === 'object' ? parsed : {};
+      const parsed = JSON.parse(await readFile(file, 'utf8'))
+      cache = parsed && typeof parsed === 'object' ? parsed : {}
     } catch {
-      cache = {};
+      cache = {}
     }
-    return /** @type {Record<string, EtagEntry>} */ (cache);
-  };
+    return /** @type {Record<string, EtagEntry>} */ (cache)
+  }
   /** Writes run one after another, so an older snapshot can never rename over a newer one. */
-  let queue = Promise.resolve();
-  let writes = 0;
+  let queue = Promise.resolve()
+  let writes = 0
   /** @param {string} key @param {Omit<EtagEntry, 'savedAt'>} entry */
   const write = async (key, entry) => {
-    const all = await load();
+    const all = await load()
     // Stage the new content; `cache` only changes once the file has been replaced.
-    const next = { ...all, [key]: { ...entry, savedAt: new Date().toISOString() } };
-    await mkdir(dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.${writes++}.tmp`;
+    const next = { ...all, [key]: { ...entry, savedAt: new Date().toISOString() } }
+    await mkdir(dirname(file), { recursive: true })
+    const tmp = `${file}.${process.pid}.${writes++}.tmp`
     try {
-      await writeFile(tmp, `${JSON.stringify(next, null, 2)}
-`, 'utf8');
-      await rename(tmp, file);
+      await writeFile(
+        tmp,
+        `${JSON.stringify(next, null, 2)}
+`,
+        'utf8',
+      )
+      await rename(tmp, file)
     } catch (err) {
-      await rm(tmp, { force: true });
-      throw err;
+      await rm(tmp, { force: true })
+      throw err
     }
-    cache = next;
-  };
+    cache = next
+  }
   return {
     get: async (key) => (await load())[key],
     set: (key, entry) => {
-      const run = queue.then(() => write(key, entry));
-      queue = run.catch(() => {}); // a failed write must not block the ones after it
-      return run;
+      const run = queue.then(() => write(key, entry))
+      queue = run.catch(() => {}) // a failed write must not block the ones after it
+      return run
     },
-  };
+  }
 }

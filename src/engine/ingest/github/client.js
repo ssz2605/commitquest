@@ -4,18 +4,18 @@
  * to GitHub; engine domain code receives plain objects and never imports
  * Octokit. Every method maps failures to CommitQuestError via mapGithubError.
  */
-import { Octokit } from '@octokit/rest';
-import { retry } from '@octokit/plugin-retry';
-import { throttling } from '@octokit/plugin-throttling';
-import { CommitQuestError } from '../../../shared/errors.js';
-import { createMemoryEtagStore } from './etag-store.js';
-import { mapGithubError } from './errors.js';
+import { Octokit } from '@octokit/rest'
+import { retry } from '@octokit/plugin-retry'
+import { throttling } from '@octokit/plugin-throttling'
+import { CommitQuestError } from '../../../shared/errors.js'
+import { createMemoryEtagStore } from './etag-store.js'
+import { mapGithubError } from './errors.js'
 
-const GitHub = Octokit.plugin(throttling, retry);
-const API_VERSION = '2022-11-28';
-const USERNAME_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
-const MAX_WINDOW_DAYS = 366;
-const SILENT = { debug() {}, info() {}, warn() {}, error() {} };
+const GitHub = Octokit.plugin(throttling, retry)
+const API_VERSION = '2022-11-28'
+const USERNAME_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
+const MAX_WINDOW_DAYS = 366
+const SILENT = { debug() {}, info() {}, warn() {}, error() {} }
 
 /** @typedef {{ id: string, type: string, actor: string | null, repo: { name: string | null, id: number | null }, createdAt: string, visibility: 'public'|'private', payload: Record<string, unknown> }} RawEvent */
 /** @typedef {{ nameWithOwner: string, private: boolean, visibility: 'public'|'private', language: string | null, fork: boolean, archived: boolean, pushedAt: string | null }} RepoInfo */
@@ -43,11 +43,11 @@ const CONTRIBUTIONS_QUERY = `query($login: String!, $from: DateTime!, $to: DateT
       issueContributionsByRepository(maxRepositories: 100) @skip(if: $withPrivate) { repository { isPrivate } contributions { totalCount } }
     }
   }
-}`;
+}`
 
 /** Sum the contribution counts of public repositories only. @param {any[] | undefined} rows */
 const publicCount = (rows) =>
-  (rows ?? []).reduce((sum, r) => (r?.repository?.isPrivate ? sum : sum + (r?.contributions?.totalCount ?? 0)), 0);
+  (rows ?? []).reduce((sum, r) => (r?.repository?.isPrivate ? sum : sum + (r?.contributions?.totalCount ?? 0)), 0)
 
 /**
  * @param {{
@@ -77,30 +77,30 @@ export function createGithubClient({
 } = {}) {
   // The token goes out on every request, so it only goes to an https API.
   if (baseUrl !== undefined) {
-    let protocol = '';
+    let protocol = ''
     try {
-      protocol = new URL(baseUrl).protocol;
+      protocol = new URL(baseUrl).protocol
     } catch {
       /* reported below */
     }
     if (protocol !== 'https:') {
       throw new CommitQuestError('CQ_USAGE', 'The GitHub API URL must be a valid https:// URL.', {
         hint: 'Use https, so the token is never sent unencrypted.',
-      });
+      })
     }
   }
-  const secrets = token ? [token.reveal()] : [];
+  const secrets = token ? [token.reveal()] : []
 
   /** @type {typeof globalThis.fetch} */
   const timedFetch = (url, init = {}) => {
-    const timeout = AbortSignal.timeout(timeoutMs);
-    const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-    return fetchImpl(url, { ...init, signal });
-  };
+    const timeout = AbortSignal.timeout(timeoutMs)
+    const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout
+    return fetchImpl(url, { ...init, signal })
+  }
 
   /** Wait out a short rate limit once; longer ones fail fast as CQ_RATE_LIMIT. */
   const onLimit = (/** @type {number} */ retryAfter, _options, _octokit, /** @type {number} */ retryCount) =>
-    retryCount < 1 && retryAfter <= maxRateLimitWaitSec;
+    retryCount < 1 && retryAfter <= maxRateLimitWaitSec
 
   const octokit = new GitHub({
     auth: token ? token.reveal() : undefined,
@@ -110,57 +110,57 @@ export function createGithubClient({
     retry: { retries, retryAfterBaseValue },
     throttle: { onRateLimit: onLimit, onSecondaryRateLimit: onLimit },
     log: SILENT,
-  });
+  })
   // Pin the REST API version on every request (Octokit has no constructor option for it).
   octokit.hook.before('request', (options) => {
-    options.headers['x-github-api-version'] = API_VERSION;
-  });
+    options.headers['x-github-api-version'] = API_VERSION
+  })
 
   /** @template T @param {() => Promise<T>} fn @returns {Promise<T>} */
   const guard = async (fn) => {
     try {
-      return await fn();
+      return await fn()
     } catch (e) {
-      throw mapGithubError(e, { secrets, now });
+      throw mapGithubError(e, { secrets, now })
     }
-  };
+  }
 
   /** @param {string} what */
   const needToken = (what) => {
     if (!token) {
       throw new CommitQuestError('CQ_AUTH_MISSING', `${what} needs a GitHub token.`, {
         hint: 'Set GITHUB_TOKEN, or run `gh auth login`.',
-      });
+      })
     }
-  };
+  }
 
   /** @param {string} username */
   const checkUsername = (username) => {
     if (typeof username !== 'string' || !USERNAME_RE.test(username)) {
-      throw new CommitQuestError('CQ_USAGE', `"${String(username)}" is not a valid GitHub username.`);
+      throw new CommitQuestError('CQ_USAGE', `"${String(username)}" is not a valid GitHub username.`)
     }
-  };
+  }
 
   return {
     /** @returns {Promise<{ login: string, id: number, name: string | null, scopes?: string[] }>} */
     getViewer: () =>
       guard(async () => {
-        needToken('Signing in');
-        const res = await octokit.request('GET /user');
-        const raw = res.headers['x-oauth-scopes'];
+        needToken('Signing in')
+        const res = await octokit.request('GET /user')
+        const raw = res.headers['x-oauth-scopes']
         const scopes =
           typeof raw === 'string'
             ? raw
                 .split(',')
                 .map((s) => s.trim())
                 .filter(Boolean)
-            : undefined;
+            : undefined
         return {
           login: res.data.login,
           id: Number(res.data.id),
           name: res.data.name ?? null,
           ...(scopes ? { scopes } : {}),
-        };
+        }
       }),
 
     /**
@@ -173,52 +173,57 @@ export function createGithubClient({
      */
     listEvents: ({ username, etag, includePrivate = defaultPrivate, maxPages = 3 }) =>
       guard(async () => {
-        checkUsername(username);
-        if (includePrivate) needToken('Private activity');
-        const route = includePrivate ? 'GET /users/{username}/events' : 'GET /users/{username}/events/public';
-        const key = `events:${username.toLowerCase()}:${includePrivate ? 'all' : 'public'}`;
-        const stored = etag === undefined ? await etags.get(key) : undefined;
+        checkUsername(username)
+        if (includePrivate) needToken('Private activity')
+        const route = includePrivate ? 'GET /users/{username}/events' : 'GET /users/{username}/events/public'
+        const key = `events:${username.toLowerCase()}:${includePrivate ? 'all' : 'public'}`
+        const stored = etag === undefined ? await etags.get(key) : undefined
         // The ETag validates page 1 only, so a stored one is reused only if it already covers the pages asked for.
-        const covers = stored && (stored.complete === true || maxPages <= (stored.pages ?? 1));
-        const known = etag ?? (covers ? stored?.etag : undefined);
+        const covers = stored && (stored.complete === true || maxPages <= (stored.pages ?? 1))
+        const known = etag ?? (covers ? stored?.etag : undefined)
         /** @type {any} */
-        let first;
+        let first
         try {
           first = await octokit.request(route, {
             username,
             per_page: 100,
             page: 1,
             headers: known ? { 'if-none-match': known } : {},
-          });
+          })
         } catch (e) {
           if (/** @type {any} */ (e)?.status === 304) {
-            const poll = Number(/** @type {any} */ (e).response?.headers?.['x-poll-interval']);
+            const poll = Number(/** @type {any} */ (e).response?.headers?.['x-poll-interval'])
             return {
               events: [],
               etag: known,
               ...(poll > 0 ? { pollInterval: poll } : {}),
               notModified: true,
               includesPrivate: includePrivate,
-            };
+            }
           }
-          throw e;
+          throw e
         }
-        const pages = [first.data];
+        const pages = [first.data]
         for (let page = 2; page <= maxPages && pages[pages.length - 1].length === 100; page++) {
-          pages.push((await octokit.request(route, { username, per_page: 100, page })).data);
+          pages.push((await octokit.request(route, { username, per_page: 100, page })).data)
         }
         /** @type {Map<string, RawEvent>} */
-        const byId = new Map();
+        const byId = new Map()
         for (const ev of pages.flat()) {
-          const mapped = toRawEvent(ev);
-          if (!byId.has(mapped.id)) byId.set(mapped.id, mapped);
+          const mapped = toRawEvent(ev)
+          if (!byId.has(mapped.id)) byId.set(mapped.id, mapped)
         }
-        const newEtag = first.headers.etag;
-        const poll = Number(first.headers['x-poll-interval']);
-        const pollInterval = poll > 0 ? poll : undefined;
+        const newEtag = first.headers.etag
+        const poll = Number(first.headers['x-poll-interval'])
+        const pollInterval = poll > 0 ? poll : undefined
         if (newEtag) {
-          const complete = pages[pages.length - 1].length < 100;
-          await etags.set(key, { etag: newEtag, pages: pages.length, complete, ...(pollInterval ? { pollInterval } : {}) });
+          const complete = pages[pages.length - 1].length < 100
+          await etags.set(key, {
+            etag: newEtag,
+            pages: pages.length,
+            complete,
+            ...(pollInterval ? { pollInterval } : {}),
+          })
         }
         return {
           events: [...byId.values()],
@@ -226,7 +231,7 @@ export function createGithubClient({
           ...(pollInterval ? { pollInterval } : {}),
           notModified: false,
           includesPrivate: includePrivate,
-        };
+        }
       }),
 
     /**
@@ -237,18 +242,18 @@ export function createGithubClient({
      */
     listUserRepos: ({ username, includePrivate = defaultPrivate, maxPages = 10 }) =>
       guard(async () => {
-        checkUsername(username);
-        if (includePrivate) needToken('Private repositories');
+        checkUsername(username)
+        if (includePrivate) needToken('Private repositories')
         const iterator = includePrivate
           ? octokit.paginate.iterator('GET /user/repos', {
               per_page: 100,
               visibility: 'all',
               affiliation: 'owner,collaborator,organization_member',
             })
-          : octokit.paginate.iterator('GET /users/{username}/repos', { username, per_page: 100, type: 'owner' });
+          : octokit.paginate.iterator('GET /users/{username}/repos', { username, per_page: 100, type: 'owner' })
         /** @type {RepoInfo[]} */
-        const repos = [];
-        let page = 0;
+        const repos = []
+        let page = 0
         for await (const res of iterator) {
           for (const r of res.data) {
             repos.push({
@@ -259,11 +264,11 @@ export function createGithubClient({
               fork: Boolean(r.fork),
               archived: Boolean(r.archived),
               pushedAt: r.pushed_at ?? null,
-            });
+            })
           }
-          if (++page >= maxPages) break;
+          if (++page >= maxPages) break
         }
-        return repos;
+        return repos
       }),
 
     /**
@@ -277,25 +282,25 @@ export function createGithubClient({
      */
     fetchContributions: ({ username, from, to, includePrivate = defaultPrivate }) =>
       guard(async () => {
-        checkUsername(username);
-        const start = Date.parse(from);
-        const end = Date.parse(to);
+        checkUsername(username)
+        const start = Date.parse(from)
+        const end = Date.parse(to)
         if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) {
-          throw new CommitQuestError('CQ_USAGE', '`from` and `to` must be ISO dates with from before to.');
+          throw new CommitQuestError('CQ_USAGE', '`from` and `to` must be ISO dates with from before to.')
         }
         if ((end - start) / 86_400_000 > MAX_WINDOW_DAYS) {
-          throw new CommitQuestError('CQ_USAGE', 'The contribution window can be at most one year.');
+          throw new CommitQuestError('CQ_USAGE', 'The contribution window can be at most one year.')
         }
-        needToken('Contribution history');
+        needToken('Contribution history')
         /** @type {any} */
         const data = await octokit.graphql(CONTRIBUTIONS_QUERY, {
           login: username,
           from: new Date(start).toISOString(),
           to: new Date(end).toISOString(),
           withPrivate: includePrivate,
-        });
-        if (!data?.user) throw new CommitQuestError('CQ_NOT_FOUND', `GitHub user "${username}" not found.`);
-        const c = data.user.contributionsCollection;
+        })
+        if (!data?.user) throw new CommitQuestError('CQ_NOT_FOUND', `GitHub user "${username}" not found.`)
+        const c = data.user.contributionsCollection
         if (!includePrivate) {
           const totals = {
             commits: publicCount(c.commitContributionsByRepository),
@@ -303,7 +308,7 @@ export function createGithubClient({
             reviews: publicCount(c.pullRequestReviewContributionsByRepository),
             issues: publicCount(c.issueContributionsByRepository),
             restricted: 0,
-          };
+          }
           return {
             from: new Date(start).toISOString(),
             to: new Date(end).toISOString(),
@@ -311,7 +316,7 @@ export function createGithubClient({
             total: totals.commits + totals.pullRequests + totals.reviews + totals.issues,
             days: [],
             totals,
-          };
+          }
         }
         return {
           from: new Date(start).toISOString(),
@@ -328,24 +333,24 @@ export function createGithubClient({
             issues: c.totalIssueContributions,
             restricted: c.restrictedContributionsCount,
           },
-        };
+        }
       }),
 
     /** @returns {Promise<RateLimitInfo>} */
     rateLimit: () =>
       guard(async () => {
-        const { data } = await octokit.request('GET /rate_limit');
+        const { data } = await octokit.request('GET /rate_limit')
         /** @param {any} r */
         const shape = (r) => ({
           limit: r.limit,
           remaining: r.remaining,
           resetAt: r.reset ? new Date(r.reset * 1000).toISOString() : null,
-        });
-        const core = data.resources.core;
-        const graphql = data.resources.graphql;
-        return { ...shape(core), resource: 'core', ...(graphql ? { graphql: shape(graphql) } : {}) };
+        })
+        const core = data.resources.core
+        const graphql = data.resources.graphql
+        return { ...shape(core), resource: 'core', ...(graphql ? { graphql: shape(graphql) } : {}) }
       }),
-  };
+  }
 }
 
 /** @typedef {ReturnType<typeof createGithubClient>} GithubClient */
@@ -357,10 +362,10 @@ export function createGithubClient({
  * @returns {RawEvent}
  */
 export function toRawEvent(e) {
-  const p = e.payload ?? {};
-  const pr = p.pull_request ?? {};
+  const p = e.payload ?? {}
+  const pr = p.pull_request ?? {}
   /** @type {Record<string, unknown>} */
-  let payload = {};
+  let payload = {}
   switch (e.type) {
     case 'PushEvent':
       payload = {
@@ -368,8 +373,8 @@ export function toRawEvent(e) {
         size: p.size ?? (Array.isArray(p.commits) ? p.commits.length : 0),
         distinctSize: p.distinct_size ?? null,
         head: p.head ?? null,
-      };
-      break;
+      }
+      break
     case 'PullRequestEvent':
       payload = {
         action: p.action ?? null,
@@ -381,8 +386,8 @@ export function toRawEvent(e) {
         additions: pr.additions ?? null,
         deletions: pr.deletions ?? null,
         changedFiles: pr.changed_files ?? null,
-      };
-      break;
+      }
+      break
     case 'PullRequestReviewEvent':
       payload = {
         action: p.action ?? null,
@@ -390,13 +395,13 @@ export function toRawEvent(e) {
         prNumber: pr.number ?? null,
         prNodeId: pr.node_id ?? null,
         submittedAt: p.review?.submitted_at ?? null,
-      };
-      break;
+      }
+      break
     case 'IssuesEvent':
-      payload = { action: p.action ?? null, number: p.issue?.number ?? null, title: p.issue?.title ?? null };
-      break;
+      payload = { action: p.action ?? null, number: p.issue?.number ?? null, title: p.issue?.title ?? null }
+      break
     default:
-      payload = {};
+      payload = {}
   }
   return {
     id: String(e.id),
@@ -406,5 +411,5 @@ export function toRawEvent(e) {
     createdAt: e.created_at,
     visibility: e.public === false ? 'private' : 'public',
     payload,
-  };
+  }
 }

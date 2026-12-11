@@ -5,12 +5,12 @@
  * A failing source is skipped silently; its error never surfaces, because it
  * could contain the secret.
  */
-import { execFile } from 'node:child_process';
-import { CommitQuestError } from '../../../shared/errors.js';
-import { createSecret } from './secret.js';
+import { execFile } from 'node:child_process'
+import { CommitQuestError } from '../../../shared/errors.js'
+import { createSecret } from './secret.js'
 
-export const KEYCHAIN_SERVICE = 'commitquest';
-export const KEYCHAIN_ACCOUNT = 'github-token';
+export const KEYCHAIN_SERVICE = 'commitquest'
+export const KEYCHAIN_ACCOUNT = 'github-token'
 
 /** @typedef {'env'|'keychain'|'gh'|'prompt'|'demo'} AuthSource */
 /** @typedef {{ source: AuthSource, token: import('./secret.js').Secret | null }} AuthResult */
@@ -22,11 +22,11 @@ export const KEYCHAIN_ACCOUNT = 'github-token';
  */
 export async function readKeychain() {
   try {
-    const specifier = '@napi-rs/keyring';
-    const mod = /** @type {any} */ (await import(specifier));
-    return new mod.Entry(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT).getPassword() ?? null;
+    const specifier = '@napi-rs/keyring'
+    const mod = /** @type {any} */ (await import(specifier))
+    return new mod.Entry(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT).getPassword() ?? null
   } catch {
-    return null;
+    return null
   }
 }
 
@@ -39,16 +39,16 @@ export function readGhToken({ exec = execFile, timeoutMs = 5000 } = {}) {
   return new Promise((resolve) => {
     try {
       exec('gh', ['auth', 'token'], { timeout: timeoutMs, windowsHide: true }, (error, stdout) => {
-        resolve(error ? null : String(stdout ?? '').trim() || null);
-      });
+        resolve(error ? null : String(stdout ?? '').trim() || null)
+      })
     } catch {
-      resolve(null);
+      resolve(null)
     }
-  });
+  })
 }
 
 /** @param {unknown} v */
-const clean = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+const clean = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null)
 
 /**
  * @param {{
@@ -72,21 +72,21 @@ export async function resolveAuth({
     ['env', () => env.GITHUB_TOKEN],
     ['keychain', keychain],
     ['gh', gh],
-  ];
-  if (prompt) sources.push(['prompt', prompt]);
+  ]
+  if (prompt) sources.push(['prompt', prompt])
   for (const [source, read] of sources) {
-    let value = null;
+    let value = null
     try {
-      value = clean(await read());
+      value = clean(await read())
     } catch {
-      value = null;
+      value = null
     }
-    if (value) return { source, token: createSecret(value) };
+    if (value) return { source, token: createSecret(value) }
   }
-  if (allowDemo) return { source: 'demo', token: null };
+  if (allowDemo) return { source: 'demo', token: null }
   throw new CommitQuestError('CQ_AUTH_MISSING', 'No GitHub token found.', {
     hint: 'Set GITHUB_TOKEN, or run `gh auth login`, or use demo mode.',
-  });
+  })
 }
 
 /**
@@ -100,14 +100,14 @@ export async function resolveAuth({
  * @returns {{ verified: boolean, required: string[] }}
  */
 export function checkScopes(viewer, { includePrivate = false } = {}) {
-  const required = includePrivate ? ['repo'] : [];
-  if (!Array.isArray(viewer.scopes)) return { verified: false, required };
-  const missing = required.filter((s) => !viewer.scopes?.includes(s));
+  const required = includePrivate ? ['repo'] : []
+  if (!Array.isArray(viewer.scopes)) return { verified: false, required }
+  const missing = required.filter((s) => !viewer.scopes?.includes(s))
   if (missing.length) {
     throw new CommitQuestError('CQ_SCOPE_MISSING', `Private activity needs the ${missing.join(', ')} scope.`, {
       hint: 'Run `gh auth refresh -s repo`, use a token with the repo scope, or turn off private activity.',
       details: { neededScopes: missing.join(',') },
-    });
+    })
   }
-  return { verified: true, required };
+  return { verified: true, required }
 }
