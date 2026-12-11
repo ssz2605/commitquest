@@ -219,6 +219,9 @@ export function createJournal({ dir, clock = { now: () => new Date() } }) {
     for (let i = 0; i < entries.length; i += 1) {
       if (i > 0 && entries[i].seq === entries[i - 1].seq)
         throw corrupt(`Duplicate seq ${entries[i].seq} in the journal.`)
+      // Writes keep seq contiguous and repair only cuts the tail, so a gap means a record was lost.
+      if (entries[i].seq !== i + 1)
+        throw corrupt(`Journal seq ${i + 1} is missing; the next record kept is seq ${entries[i].seq}.`)
       if (seen.has(entries[i].id) && !STATE_CHANGE_TYPES.has(entries[i].type)) {
         throw corrupt(`Duplicate id ${entries[i].id} in the journal.`, { id: entries[i].id })
       }
@@ -301,6 +304,10 @@ export function createJournal({ dir, clock = { now: () => new Date() } }) {
         if (activityId === undefined || typeof nodeId !== 'string' || !nodeId || entry.id !== `pr-id:${activityId}`) {
           throw badWrite(`${entry.id} needs an activityId matching its id and a prNodeId.`, { id: entry.id })
         }
+      }
+      // An award for an activity must name it, so it can never be credited without one.
+      if (type === 'xp_award' && wire.payload.entryType === 'activity' && activityId === undefined) {
+        throw badWrite(`${entry.id} is an activity award but names no activityId.`, { id: entry.id })
       }
       const refersToActivity = ['xp_award', 'xp_correction', 'battle', 'pr_identity'].includes(type)
       if (refersToActivity && activityId !== undefined) {

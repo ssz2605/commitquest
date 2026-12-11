@@ -73,7 +73,8 @@ function inspect(path, nowMs, staleMs) {
   } catch {
     /* empty or half-written: judged by file age below */
   }
-  let created = Date.parse(info.createdAt)
+  // Only a string is a timestamp: anything else is treated as missing, so the file's age decides.
+  let created = typeof info.createdAt === 'string' ? Date.parse(info.createdAt) : Number.NaN
   if (Number.isNaN(created)) {
     try {
       created = statSync(path).mtimeMs

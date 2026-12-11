@@ -52,7 +52,7 @@ export function snapshotProblem(s) {
   if (!Number.isInteger(s.schemaVersion) || s.schemaVersion < 1) return 'bad schemaVersion'
   if (!isObject(s.meta) || !Number.isInteger(s.meta.lastSeq) || s.meta.lastSeq < 0) return 'bad meta.lastSeq'
   if (s.derivedFingerprint !== `journal:${s.meta.lastSeq}`) return 'fingerprint does not match lastSeq'
-  if (!isObject(s.xp) || !Number.isInteger(s.xp.total)) return 'bad xp'
+  if (!isObject(s.xp) || !Number.isSafeInteger(s.xp.total) || s.xp.total < 0) return 'bad xp'
   for (const key of ['inventory', 'achievements', 'quests', 'battles', 'counters']) {
     if (typeof s[key] !== 'object' || s[key] === null) return `missing ${key}`
   }

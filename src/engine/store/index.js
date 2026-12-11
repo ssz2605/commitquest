@@ -78,12 +78,13 @@ export function openStore({
   const freshState = () => runMigrations(emptyState(), migrations, schemaVersion).state
 
   /**
-   * Load the current state. With `repair` (lock held), also truncate a partial
-   * journal line, move damaged snapshots aside and back up before migrating.
+   * Read the current state. With `repair` (only inside the transaction, lock held), also truncate a partial
+   * journal line and back up before migrating. Damaged snapshots are only listed: the transaction moves them
+   * aside once its write has committed, so a refused write leaves the data folder as it found it.
    * @param {{ repair?: boolean }} [options]
    * @returns {{ state: StoreState|null, recovery: Recovery }}
    */
-  function load({ repair = false } = {}) {
+  function readState({ repair = false } = {}) {
     // Snapshot first: a writer that finishes between the two reads can only leave the snapshot behind the
     // journal (replayed below), never ahead of it.
     const { candidates, damaged } = readSnapshots(dataDir)
@@ -107,13 +108,27 @@ export function openStore({
         damaged.push({ file: candidate.file, problem: unusable })
         continue
       }
+      // A snapshot that passes the shape checks can still be wrong (an XP total no award history adds up to):
+      // it is used only if the journal tail replays onto it, otherwise the next candidate or a full replay is.
+      const tail = entries.filter((e) => e.seq > state.meta.lastSeq)
+      let folded
+      try {
+        folded = foldEntries(tail, state)
+      } catch (err) {
+        if (/** @type {any} */ (err)?.code !== 'CQ_DATA_CORRUPT') throw err
+        damaged.push({
+          file: candidate.file,
+          problem: `the journal does not replay onto it: ${/** @type {Error} */ (err).message}`,
+        })
+        continue
+      }
       if (applied.length && repair) {
         copyFileSync(join(dataDir, candidate.file), join(dataDir, `${STATE_FILE}.bak.${applied[0]}`))
       }
       recovery.migratedFrom = applied
       recovery.source = candidate.file === STATE_FILE ? 'snapshot' : 'backup'
-      base = state
-      break
+      recovery.replayed = tail.length
+      return { state: folded, recovery }
     }
 
     if (!base) {
@@ -134,17 +149,12 @@ export function openStore({
       recovery.source = 'journal'
     }
 
-    // Only now is a write certain to go ahead, so only now are damaged files moved aside.
-    if (repair) {
-      for (const { file } of damaged) {
-        if (existsSync(join(dataDir, file))) recovery.quarantined.push(quarantine(dataDir, file, clock.now()))
-      }
-    }
-
-    const tail = entries.filter((e) => e.seq > /** @type {StoreState} */ (base).meta.lastSeq)
-    recovery.replayed = tail.length
-    return { state: foldEntries(tail, /** @type {StoreState} */ (base)), recovery }
+    recovery.replayed = entries.length
+    return { state: foldEntries(entries, /** @type {StoreState} */ (base)), recovery }
   }
+
+  /** Load the current state. Read-only: it takes no lock and never changes the data folder. */
+  const load = () => readState()
 
   /**
    * Run `fn` under the lock and persist what it returns.
@@ -155,7 +165,7 @@ export function openStore({
     if (createdDir) syncDir(dirname(createdDir))
     const release = acquireLock(dataDir, { clock, staleMs: staleLockMs })
     try {
-      const { state, recovery } = load({ repair: true })
+      const { state, recovery } = readState({ repair: true })
       const plan = (await fn(state ? structuredClone(state) : null)) ?? {}
       const set = plan.set ?? {}
       const refuse = (/** @type {string} */ message) =>
@@ -177,14 +187,18 @@ export function openStore({
       // replays it too instead of keeping the old character, streak or coverage.
       const planned = [...(plan.entries ?? [])]
       if (Object.keys(set).length) {
-        // A stable id, never a counter: with facts, it comes from their ids, so retrying the same plan skips the
-        // set along with them instead of replaying it over a newer one; alone, it is the caller's operation id.
-        const factIds = planned.map((e) => e?.id).filter((id) => typeof id === 'string')
+        // A stable id, never a counter. The caller's operation id when it gives one. Otherwise one built from the
+        // facts' ids and the values: retrying the same plan skips the set with its facts instead of replaying it
+        // over a newer one, while a new value sent beside facts the journal already has is still saved.
+        const factIds = [...new Set(planned.map((e) => e?.id).filter((id) => typeof id === 'string'))].sort()
         let id
-        if (factIds.length) {
-          id = `set:facts:${createHash('sha256').update(JSON.stringify(factIds.sort())).digest('hex').slice(0, 24)}`
-        } else if (typeof plan.setId === 'string' && plan.setId) id = `set:op:${plan.setId}`
-        else throw refuse('a set without facts needs a setId, the stable id of the operation.')
+        if (typeof plan.setId === 'string' && plan.setId) id = `set:op:${plan.setId}`
+        else if (factIds.length) {
+          const digest = createHash('sha256')
+            .update(JSON.stringify([factIds, json]))
+            .digest('hex')
+          id = `set:facts:${digest.slice(0, 24)}`
+        } else throw refuse('a set without facts needs a setId, the stable id of the operation.')
         planned.push({ type: 'state_set', id, payload: { values: json } })
       }
       const { entries: appended, skipped } = journal.prepare(planned)
@@ -205,6 +219,11 @@ export function openStore({
       release.assertOwned() // the callback may have outlived the lock
       journal.commit(appended)
       hooks.afterAppend?.()
+
+      // Past the commit point: a damaged snapshot is about to be replaced, so only now is it moved aside.
+      for (const { file } of recovery.damaged) {
+        if (existsSync(join(dataDir, file))) recovery.quarantined.push(quarantine(dataDir, file, clock.now()))
+      }
 
       const now = clock.now().toISOString()
       next.meta.createdAt ??= now

@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { openStore, derivedView, foldEntries, emptyState } from '../../src/engine/store/index.js'
 import { acquireLock, LOCK_FILE } from '../../src/engine/store/lock.js'
 import { runMigrations } from '../../src/engine/store/migrations.js'
-import { copyFileAtomic, writeAll, writeFileAtomic } from '../../src/engine/store/fsx.js'
+import { appendDurable, copyFileAtomic, writeAll, writeFileAtomic } from '../../src/engine/store/fsx.js'
 import { quarantine } from '../../src/engine/store/snapshot.js'
 
 let dir
@@ -371,6 +371,17 @@ describe('store: lock', () => {
     assert.ok(!existsSync(join(dir, LOCK_FILE)))
   })
 
+  it('judges a lock with a non-string timestamp by the file age', () => {
+    writeFileSync(
+      join(dir, LOCK_FILE),
+      JSON.stringify({ pid: 1, host: 'another-machine', createdAt: { toString: null } }),
+    )
+    const old = new Date('2026-12-07T11:00:00.000Z')
+    fs.utimesSync(join(dir, LOCK_FILE), old, old)
+    const release = acquireLock(dir, { clock: fixedClock('2026-12-07T12:00:00.000Z') })
+    release()
+  })
+
   it('release never removes a lock that someone else now holds', () => {
     const release = acquireLock(dir)
     writeFileSync(
@@ -453,6 +464,48 @@ describe('store: review fixes', () => {
         fs.closeSync(fd)
       }
       assert.equal(readFileSync(file, 'utf8'), 'hello journal')
+    })
+
+    it('an append that fails before it is durable is cut back off', () => {
+      const file = join(dir, 'journal.jsonl')
+      writeFileSync(file, 'kept\n')
+      const realFsync = fs.fsyncSync
+      let calls = 0
+      // Only the append's own fsync fails; the rollback's succeeds.
+      mock.method(fs, 'fsyncSync', (fd) => {
+        calls += 1
+        if (calls === 1) throw Object.assign(new Error('EIO'), { code: 'EIO' })
+        return realFsync(fd)
+      })
+      syncBuiltinESMExports()
+      try {
+        assert.throws(() => appendDurable(file, 'not durable\n'), /EIO/)
+      } finally {
+        mock.restoreAll()
+        syncBuiltinESMExports()
+      }
+      assert.equal(readFileSync(file, 'utf8'), 'kept\n')
+    })
+
+    it('says the outcome is unknown when a failed append cannot be undone', () => {
+      const file = join(dir, 'journal.jsonl')
+      writeFileSync(file, 'kept\n')
+      mock.method(fs, 'fsyncSync', () => {
+        throw Object.assign(new Error('EIO'), { code: 'EIO' })
+      })
+      mock.method(fs, 'ftruncateSync', () => {
+        throw Object.assign(new Error('EIO'), { code: 'EIO' })
+      })
+      syncBuiltinESMExports()
+      try {
+        assert.throws(
+          () => appendDurable(file, 'maybe\n'),
+          (e) => e.code === 'CQ_UNKNOWN' && /may or may not/.test(e.message),
+        )
+      } finally {
+        mock.restoreAll()
+        syncBuiltinESMExports()
+      }
     })
 
     it('a failed backup copy keeps the old backup and stops the save', () => {
@@ -543,6 +596,43 @@ describe('store: review fixes', () => {
       await store.write([grant('item:a')])
       await assert.rejects(store.write([grant('item:b')]), conflict)
       assert.equal(store.load().state.xp.total, Number.MAX_SAFE_INTEGER - 10)
+    })
+
+    it('saves a new set value sent beside facts it already has, and still skips a retry', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() })
+      await store.write(pushEvent(1), { streak: { currentDays: 1 } })
+      await store.write(pushEvent(1), { streak: { currentDays: 1 } })
+      assert.deepEqual(store.load().state.streak, { currentDays: 1 })
+      await store.write(pushEvent(1), { streak: { currentDays: 5 } })
+      assert.deepEqual(store.load().state.streak, { currentDays: 5 })
+      await store.write([...pushEvent(1), ...pushEvent(1)], { streak: { currentDays: 1 } }, 'op-a')
+      await store.write(pushEvent(2), { streak: { currentDays: 2 } }, 'op-b')
+      await store.write(pushEvent(1), { streak: { currentDays: 1 } }, 'op-a')
+      assert.deepEqual(store.load().state.streak, { currentDays: 2 }, 'a retried operation id is skipped')
+    })
+
+    it('refuses an activity award that names no activity', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() })
+      const orphan = { type: 'xp_award', id: 'award:act:x:commit', payload: { entryType: 'activity', awardedXp: 10 } }
+      await assert.rejects(store.write([orphan]), conflict)
+      assert.equal(journalText(), '')
+      const adjustment = { type: 'xp_award', id: 'award:adj:1', payload: { entryType: 'adjustment', awardedXp: 5 } }
+      await store.write([adjustment])
+      assert.equal(store.load().state.xp.total, 5)
+    })
+
+    it('treats a missing journal record as corruption', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() })
+      await store.write(pushEvent(1))
+      await store.write(pushEvent(2))
+      const lines = readFileSync(journalFile(), 'utf8').trimEnd().split('\n')
+      writeFileSync(journalFile(), [lines[2], lines[3]].join('\n') + '\n')
+      rmSync(join(dir, 'state.json'))
+      rmSync(join(dir, 'state.json.bak'), { force: true })
+      assert.throws(
+        () => openStore({ dataDir: dir }).load(),
+        (e) => e.code === 'CQ_DATA_CORRUPT' && /seq 1 is missing/.test(e.message),
+      )
     })
 
     it('records a PR identity after its activity, with no change to state', async () => {
@@ -644,7 +734,7 @@ describe('store: review fixes', () => {
       const store = openStore({ dataDir: dir, clock: clock() })
       await store.write(pushEvent(1))
       appendFileSync(journalFile(), Buffer.from([0xc3]))
-      const { recovery } = openStore({ dataDir: dir, clock: clock() }).load({ repair: true })
+      const { recovery } = await openStore({ dataDir: dir, clock: clock() }).write([])
       assert.equal(recovery.truncatedBytes, 1)
       assert.equal(readFileSync(journalFile()).at(-1), 0x0a)
     })
@@ -910,6 +1000,49 @@ describe('store: review fixes', () => {
         readdirSync(dir).filter((f) => f.includes('corrupt')),
         [],
       )
+    })
+
+    it('a refused write after a recoverable load leaves the damaged snapshot where it was', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() })
+      await store.write(pushEvent(1))
+      writeFileSync(join(dir, 'state.json'), 'garbage')
+      const bad = {
+        type: 'xp_award',
+        id: 'award:act:none:commit',
+        payload: { entryType: 'activity', activityId: 'act:none', awardedXp: 1 },
+      }
+      await rejectsWith(store.write([bad]), 'CQ_STATE_CONFLICT')
+      assert.equal(readFileSync(join(dir, 'state.json'), 'utf8'), 'garbage')
+      assert.deepEqual(
+        readdirSync(dir).filter((f) => f.includes('corrupt')),
+        [],
+      )
+      await store.write(pushEvent(2))
+      assert.equal(readdirSync(dir).filter((f) => f.includes('corrupt')).length, 1, 'moved aside once a write commits')
+      assert.equal(store.load().state.xp.total, 20)
+    })
+
+    it('falls back when the journal does not replay onto a snapshot', async () => {
+      const store = openStore({ dataDir: dir, clock: clock() })
+      await store.write(pushEvent(1))
+      const snap = snapshotOnDisk()
+      for (const total of [-10, Number.MAX_SAFE_INTEGER - 1]) {
+        // -10 fails the shape check; a total near the limit passes it but overflows when the tail replays.
+        writeFileSync(
+          join(dir, 'state.json'),
+          JSON.stringify({
+            ...snap,
+            xp: { ...snap.xp, total },
+            meta: { ...snap.meta, lastSeq: 0 },
+            derivedFingerprint: 'journal:0',
+          }),
+        )
+        rmSync(join(dir, 'state.json.bak'), { force: true })
+        const { state, recovery } = openStore({ dataDir: dir, clock: clock() }).load()
+        assert.equal(state.xp.total, 10, `total ${total}`)
+        assert.equal(recovery.source, 'journal')
+        assert.equal(recovery.damaged.length, 1)
+      }
     })
 
     it('does not move damaged snapshots aside when the write is refused', async () => {

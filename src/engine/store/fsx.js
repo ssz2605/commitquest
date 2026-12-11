@@ -3,8 +3,20 @@
  * Small durable-file helpers for the store. Synchronous on purpose: the store
  * runs one short critical section at a time under the lock.
  */
-import { closeSync, copyFileSync, existsSync, fsyncSync, openSync, renameSync, unlinkSync, writeSync } from 'node:fs'
-import { dirname } from 'node:path'
+import {
+  closeSync,
+  copyFileSync,
+  existsSync,
+  fstatSync,
+  fsyncSync,
+  ftruncateSync,
+  openSync,
+  renameSync,
+  unlinkSync,
+  writeSync,
+} from 'node:fs'
+import { basename, dirname } from 'node:path'
+import { CommitQuestError } from '../../shared/errors.js'
 
 const RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
 
@@ -95,9 +107,34 @@ export function writeFileAtomic(file, data, { beforeRename } = {}) {
 export function appendDurable(file, data) {
   const created = !existsSync(file)
   const fd = openSync(file, 'a')
+  const before = fstatSync(fd).size
   try {
     writeAll(fd, data)
     fsyncSync(fd)
+  } catch (err) {
+    // Not durable, so not committed: cut the bytes back off (still under the lock), so a later read can't
+    // replay a write the caller was told failed.
+    try {
+      // A handle opened for append may not truncate (Windows refuses it), so cut through a read-write one.
+      const rw = openSync(file, 'r+')
+      try {
+        ftruncateSync(rw, before)
+        fsyncSync(rw)
+      } finally {
+        closeSync(rw)
+      }
+    } catch (rollbackError) {
+      throw new CommitQuestError(
+        'CQ_UNKNOWN',
+        'A save failed and could not be undone, so it may or may not have been kept.',
+        {
+          hint: 'Run the command again: the next run reads the journal and recovers whatever was kept.',
+          cause: rollbackError,
+          details: { file: basename(file) },
+        },
+      )
+    }
+    throw err
   } finally {
     closeSync(fd)
   }
