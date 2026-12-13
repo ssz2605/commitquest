@@ -10,7 +10,15 @@
     "noImplicitAny": false,
     "resolveJsonModule": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
-  "include": ["src/shared/**/*.js", "src/engine/**/*.js"]
+  "include": [
+    "bin/**/*.js",
+    "src/**/*.js"
+  ],
+  "exclude": [
+    "src/content-loader.js"
+  ]
 }

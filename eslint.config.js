@@ -18,7 +18,7 @@ export default [
     },
   },
   {
-    files: ['src/cli/**/*.js', 'src/ui/**/*.js', 'src/index.js'],
+    files: ['bin/**/*.js', 'src/cli/**/*.js', 'src/ui/**/*.js', 'src/screens/**/*.js', 'src/commands/**/*.js'],
     rules: {
       'no-restricted-imports': [
         'error',
