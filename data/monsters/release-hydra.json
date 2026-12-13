@@ -1,0 +1,11 @@
+{
+  "id": "release-hydra",
+  "name": "Release Hydra",
+  "description": "Every patched vulnerability reveals another changelog entry waiting to be written.",
+  "difficulty": "boss",
+  "hp": 220,
+  "attack": 25,
+  "xp_reward": 150,
+  "drop": "immutable-tag",
+  "drop_chance": 0.15
+}

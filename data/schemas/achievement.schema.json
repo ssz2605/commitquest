@@ -6,6 +6,12 @@
   "required": ["name", "description", "trigger", "xp_reward"],
   "additionalProperties": false,
   "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "maxLength": 80,
+      "description": "Stable content identifier (defaults to the filename)"
+    },
     "name": {
       "type": "string",
       "description": "The achievement's display name",
@@ -44,7 +50,7 @@
     },
     "item_reward": {
       "type": "string",
-      "description": "Name of an item awarded (must match an item file)",
+      "description": "ID or legacy display name of an item awarded",
       "minLength": 1
     }
   }

@@ -1,0 +1,8 @@
+{
+  "id": "parser-prism",
+  "name": "Parser Prism",
+  "description": "A many-sided lens that separates tangled syntax into readable pieces.",
+  "rarity": "rare",
+  "stat_bonus": { "int": 4 },
+  "effect": "Makes complex input rules easier to inspect"
+}

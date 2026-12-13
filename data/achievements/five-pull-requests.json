@@ -1,0 +1,8 @@
+{
+  "id": "five-pull-requests",
+  "name": "Five Pull Requests",
+  "description": "Five merged pull requests show a steady record of shipped improvements.",
+  "trigger": { "event": "pr_merged", "count": 5 },
+  "xp_reward": 125,
+  "item_reward": "green-build-talisman"
+}

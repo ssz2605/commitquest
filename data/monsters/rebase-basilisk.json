@@ -1,0 +1,11 @@
+{
+  "id": "rebase-basilisk",
+  "name": "Rebase Basilisk",
+  "description": "One look at its tangled history turns clean commits into a petrified conflict.",
+  "difficulty": "hard",
+  "hp": 145,
+  "attack": 19,
+  "xp_reward": 95,
+  "drop": "branching-compass",
+  "drop_chance": 0.18
+}

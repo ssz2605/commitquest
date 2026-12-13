@@ -1,0 +1,8 @@
+{
+  "id": "first-review",
+  "name": "First Review",
+  "description": "You gave your first pull request review and helped another change find its way.",
+  "trigger": { "event": "pr_reviewed", "count": 1 },
+  "xp_reward": 40,
+  "item_reward": "stack-trace-compass"
+}

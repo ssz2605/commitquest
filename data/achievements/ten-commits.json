@@ -1,0 +1,8 @@
+{
+  "id": "ten-commits",
+  "name": "Ten Commits",
+  "description": "Ten commits mark the beginning of a well-traveled branch.",
+  "trigger": { "event": "commit", "count": 10 },
+  "xp_reward": 75,
+  "item_reward": "cache-crystal"
+}

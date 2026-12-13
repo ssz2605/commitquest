@@ -1,0 +1,8 @@
+{
+  "id": "merged-pr",
+  "name": "Merged at Last",
+  "description": "Your first pull request landed safely in the shared history.",
+  "trigger": { "event": "pr_merged", "count": 1 },
+  "xp_reward": 60,
+  "item_reward": "parser-prism"
+}

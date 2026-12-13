@@ -1,0 +1,11 @@
+{
+  "id": "regex-wraith",
+  "name": "Regex Wraith",
+  "description": "Its shifting runes almost match the input, but never quite the one you meant.",
+  "difficulty": "medium",
+  "hp": 65,
+  "attack": 11,
+  "xp_reward": 48,
+  "drop": "parser-prism",
+  "drop_chance": 0.22
+}

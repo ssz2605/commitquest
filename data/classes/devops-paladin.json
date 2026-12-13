@@ -1,0 +1,10 @@
+{
+  "id": "devops-paladin",
+  "name": "DevOps Paladin",
+  "description": "Guardians of the delivery pipeline who keep infrastructure, automation, and releases dependable.",
+  "primary_stat": "con",
+  "stat_bonus": { "str": 2, "int": 2, "dex": 2, "con": 5 },
+  "file_patterns": [".yml", ".yaml", ".tf", ".sh", ".toml", "Dockerfile"],
+  "pattern_ids": ["yaml", "yaml-long", "terraform", "shell", "toml", "dockerfile"],
+  "passive": "Steady Deploy — favors repeatable builds and carefully reviewed configuration"
+}

@@ -1,0 +1,7 @@
+{
+  "id": "steady-maintainer",
+  "name": "Steady Maintainer",
+  "description": "Complete a small maintenance improvement and keep the project healthy.",
+  "xp_reward": 55,
+  "period": "monthly"
+}

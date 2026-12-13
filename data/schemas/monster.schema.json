@@ -6,6 +6,12 @@
   "required": ["name", "description", "difficulty", "hp", "attack", "xp_reward"],
   "additionalProperties": false,
   "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "maxLength": 80,
+      "description": "Stable content identifier (defaults to the filename)"
+    },
     "name": {
       "type": "string",
       "description": "The monster's display name",
@@ -43,7 +49,7 @@
     },
     "drop": {
       "type": "string",
-      "description": "Name of the item this monster can drop (must match an item file)",
+      "description": "ID or legacy display name of the item this monster can drop",
       "minLength": 1
     },
     "drop_chance": {

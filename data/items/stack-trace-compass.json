@@ -1,0 +1,8 @@
+{
+  "id": "stack-trace-compass",
+  "name": "Stack Trace Compass",
+  "description": "A brass pointer that always turns toward the first useful frame.",
+  "rarity": "uncommon",
+  "stat_bonus": { "int": 3 },
+  "effect": "Helps distinguish the source of a failure from the place it surfaced"
+}

@@ -1,0 +1,11 @@
+{
+  "id": "race-condition-raven",
+  "name": "Race Condition Raven",
+  "description": "It strikes in a different order each time, leaving only intermittent feathers behind.",
+  "difficulty": "medium",
+  "hp": 72,
+  "attack": 12,
+  "xp_reward": 52,
+  "drop": "synchronization-charm",
+  "drop_chance": 0.2
+}

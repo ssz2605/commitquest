@@ -1,0 +1,10 @@
+{
+  "id": "full-stack-ranger",
+  "name": "Full Stack Ranger",
+  "description": "Versatile builders who travel between the interface and the services that power it.",
+  "primary_stat": "dex",
+  "stat_bonus": { "str": 3, "int": 3, "dex": 4, "con": 2 },
+  "file_patterns": [".js", ".ts", ".json", ".html", ".css", ".py"],
+  "pattern_ids": ["javascript", "typescript", "json", "html", "css", "python"],
+  "passive": "Trailblazer — adapts to changes across multiple parts of a codebase"
+}

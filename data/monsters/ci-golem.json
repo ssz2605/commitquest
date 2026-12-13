@@ -1,0 +1,11 @@
+{
+  "id": "ci-golem",
+  "name": "CI Golem",
+  "description": "A stone sentinel whose tests turn red whenever an overlooked edge case stirs.",
+  "difficulty": "hard",
+  "hp": 120,
+  "attack": 18,
+  "xp_reward": 85,
+  "drop": "green-build-talisman",
+  "drop_chance": 0.18
+}

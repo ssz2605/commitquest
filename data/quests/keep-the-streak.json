@@ -1,0 +1,7 @@
+{
+  "id": "keep-the-streak",
+  "name": "Keep the Streak",
+  "description": "Make at least one commit on three consecutive days.",
+  "xp_reward": 45,
+  "period": "weekly"
+}

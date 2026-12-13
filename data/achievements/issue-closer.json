@@ -1,0 +1,8 @@
+{
+  "id": "issue-closer",
+  "name": "Issue Closer",
+  "description": "You closed your first issue with a solution, an answer, or a clear decision.",
+  "trigger": { "event": "issue_closed", "count": 1 },
+  "xp_reward": 45,
+  "item_reward": "synchronization-charm"
+}

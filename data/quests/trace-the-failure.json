@@ -1,0 +1,7 @@
+{
+  "id": "trace-the-failure",
+  "name": "Trace the Failure",
+  "description": "Investigate a failing check and identify the cause before changing code.",
+  "xp_reward": 45,
+  "prerequisites": ["resolve-a-question"]
+}

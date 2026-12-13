@@ -1,0 +1,6 @@
+{
+  "id": "resolve-a-question",
+  "name": "Resolve a Question",
+  "description": "Close an issue after its question or proposed change has been resolved.",
+  "xp_reward": 30
+}
