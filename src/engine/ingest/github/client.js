@@ -49,6 +49,9 @@ const CONTRIBUTIONS_QUERY = `query($login: String!, $from: DateTime!, $to: DateT
 const publicCount = (rows) =>
   (rows ?? []).reduce((sum, r) => (r?.repository?.isPrivate ? sum : sum + (r?.contributions?.totalCount ?? 0)), 0)
 
+const MAX_PUSH_LOOKUPS = 60
+const PUSH_LOOKUP_BATCH = 6
+
 /**
  * @param {{
  *   token?: import('./secret.js').Secret | null,
@@ -92,10 +95,17 @@ export function createGithubClient({
   const secrets = token ? [token.reveal()] : []
 
   /** @type {typeof globalThis.fetch} */
-  const timedFetch = (url, init = {}) => {
+  const timedFetch = async (url, init = {}) => {
     const timeout = AbortSignal.timeout(timeoutMs)
     const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout
-    return fetchImpl(url, { ...init, signal })
+    // AbortSignal.timeout's timer is unref'd, and on Node 22 an await on a fetch that only that timer can end lets
+    // the event loop exit ("Promise resolution is still pending"). A ref'd timer holds the loop open meanwhile.
+    const keepAlive = setTimeout(() => {}, timeoutMs + 50)
+    try {
+      return await fetchImpl(url, { ...init, signal })
+    } finally {
+      clearTimeout(keepAlive)
+    }
   }
 
   /** Wait out a short rate limit once; longer ones fail fast as CQ_RATE_LIMIT. */
@@ -138,6 +148,53 @@ export function createGithubClient({
   const checkUsername = (username) => {
     if (typeof username !== 'string' || !USERNAME_RE.test(username)) {
       throw new CommitQuestError('CQ_USAGE', `"${String(username)}" is not a valid GitHub username.`)
+    }
+  }
+
+  /**
+   * GitHub's events API stopped sending commit counts and messages with push events (only `before` and `head`),
+   * so a push would count as no commits. The range is looked up instead; a push whose lookup fails or is over
+   * the cap keeps no count and is treated as one commit downstream (sync/normalize.js), never as zero.
+   * @param {RawEvent[]} events
+   */
+  async function countPushCommits(events) {
+    const todo = events
+      .filter((e) => {
+        const p = e.payload
+        const unknown = p.distinctSize == null && !p.size && !Array.isArray(p.commits)
+        return (
+          e.type === 'PushEvent' &&
+          unknown &&
+          typeof p.before === 'string' &&
+          !/^0+$/.test(p.before) &&
+          p.head &&
+          e.repo.name
+        )
+      })
+      .slice(0, MAX_PUSH_LOOKUPS)
+    for (let i = 0; i < todo.length; i += PUSH_LOOKUP_BATCH) {
+      await Promise.all(
+        todo.slice(i, i + PUSH_LOOKUP_BATCH).map(async (e) => {
+          try {
+            const [owner, repo] = String(e.repo.name).split('/')
+            const res = await octokit.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
+              owner,
+              repo,
+              basehead: `${e.payload.before}...${e.payload.head}`,
+              per_page: 100,
+            })
+            const commits = res.data.commits ?? []
+            // A forced or very large range can report more than the page holds: keep the count GitHub gives.
+            e.payload.commits = commits.map((/** @type {any} */ c) => ({
+              message: String(c.commit?.message ?? '').split('\n')[0],
+              distinct: true,
+            }))
+            e.payload.distinctSize = Math.max(commits.length, Number(res.data.ahead_by) || 0)
+          } catch {
+            // Keep the push uncounted here; normalize treats it as one commit.
+          }
+        }),
+      )
     }
   }
 
@@ -213,6 +270,7 @@ export function createGithubClient({
           const mapped = toRawEvent(ev)
           if (!byId.has(mapped.id)) byId.set(mapped.id, mapped)
         }
+        await countPushCommits([...byId.values()])
         const newEtag = first.headers.etag
         const poll = Number(first.headers['x-poll-interval'])
         const pollInterval = poll > 0 ? poll : undefined
@@ -370,9 +428,10 @@ export function toRawEvent(e) {
     case 'PushEvent':
       payload = {
         ref: p.ref ?? null,
-        size: p.size ?? (Array.isArray(p.commits) ? p.commits.length : 0),
+        size: p.size ?? (Array.isArray(p.commits) ? p.commits.length : null),
         distinctSize: p.distinct_size ?? null,
         head: p.head ?? null,
+        before: p.before ?? null,
       }
       break
     case 'PullRequestEvent':
